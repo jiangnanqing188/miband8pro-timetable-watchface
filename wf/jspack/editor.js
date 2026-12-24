@@ -4,7 +4,7 @@ const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[ch]));
 const STORAGE = 'kebiao-studio-v1';
 const builtins = { clock: ['时间', 'clockIcon'], date: ['日期', 'calendar'], week: ['教学周', 'calendar'], cards: ['课表', 'layersIcon'] };
-const sizes = { clock: [34, 112], date: [16, 34], week: [16, 36], text: [14, 60], image: [28, 300], badge: [150, 300] };
+const sizes = { clock: [34, 112], date: [16, 34], week: [16, 36], text: [14, 60], image: [28, 300], badge: [150, 300], motion: [28, Motion.maxSide] };
 function initial() {
   const { date: now } = beijingNow();
   return {
@@ -85,6 +85,7 @@ function layerName(key) {
   if (builtins[key]) return builtins[key][0];
   const item = layer(key);
   if (item.kind === 'badge') return item.text || Badge.sources[item.source];
+  if (item.kind === 'motion') return '动图 · ' + (Motion.presets[item.preset] || `${item.frames.length} 帧`);
   return item.kind === 'image' ? '图片贴纸' : item.text || '文字';
 }
 function switchTab(id) {
@@ -109,15 +110,17 @@ function checkDesign(d) {
     color(bg.top) && color(bg.bottom) && integer(bg.dim, 0, 85) && integer(bg.zoom, 100, 300) &&
     integer(bg.panX, 0, 100) && integer(bg.panY, 0, 100) && typeof bg.photo === 'string' && (bg.id !== 'photo' || bg.photo));
   requireValid(Array.isArray(d.decor) && d.decor.length <= MAX_DECOR);
+  if (d.decor.filter(o => o?.kind === 'motion').length > 1) throw new Error('每张表盘只能添加一个动图');
   function check(k, o) {
     requireValid(o && integer(o.x, 0, W) && integer(o.y, 0, H));
-    if (k !== 'cards') requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || color(o.color)));
+    if (k !== 'cards') requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || k === 'motion' || color(o.color)));
   }
   for (const k of Object.keys(builtins)) { check(k, d[k]); requireValid(typeof d[k].on === 'boolean'); }
   requireValid(['bold','light','serif'].includes(d.clock.face) && typeof d.clock.twelve === 'boolean');
   requireValid(typeof d.date.short === 'boolean' && (d.date.short || d.date.size <= 24));
   for (const o of d.decor) {
     if (o?.kind === 'badge') Badge.validate(o);
+    else if (o?.kind === 'motion') Motion.validate(o);
     else requireValid(o && (o.kind === 'text' ? typeof o.text === 'string' && o.text.length <= 48 : o.kind === 'image' && typeof o.data === 'string' && o.data));
     check(o.kind, o);
   }
@@ -137,12 +140,16 @@ async function restore(raw) {
   const cfg = { semesterStart: o.semesterStart, periods: o.periods, courses: o.courses,
     design: o.design === undefined ? defaults(true) : o.design };
   checkDesign(cfg.design);
-  const sources = [cfg.design.bg.photo, ...cfg.design.decor.filter(o => o.kind !== 'text').map(o => o.data)];
+  const sources = [cfg.design.bg.photo, ...cfg.design.decor.flatMap(imageSources)];
   const loaded = await decodeImages(sources);
   // 原版备份的 weeks 可能是数字列表，统一成编辑框可读的表达式。
   for (const c of cfg.courses) if (Array.isArray(c.weeks)) c.weeks = Timetable.compactWeeks(Timetable.parseWeeks(c.weeks));
   images.clear(); loaded.forEach((img, src) => images.set(src, img));
   state = cfg; selected = ''; blockedSave = false;
+}
+function imageSources(item) {
+  if (item.kind === 'motion') return item.frames;
+  return item.kind === 'text' ? [] : [item.data];
 }
 async function decodeImages(sources) {
   const loaded = new Map();
@@ -156,11 +163,47 @@ async function decodeImages(sources) {
   return loaded;
 }
 
+// 播放进度属于预览，不进入工程、撤销栈或手环封面。暂停时移动组件也保留当前帧。
+const playMotion = $('#playMotion'), reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let playing, playTimer, frame = 0, paused = false, offscreen = false;
+function scheduleMotion() {
+  clearTimeout(playTimer);
+  $('#frameStrip [aria-current]')?.removeAttribute('aria-current');
+  if (paused && playing) $(`[data-frame="${frame}"]`)?.setAttribute('aria-current','true');
+  playMotion.hidden = !playing;
+  if (!playing) return;
+  playMotion.innerHTML = paused ? icon('playIcon') + (frame ? '继续动图' : '播放动图') : icon('pauseIcon') + '暂停动图';
+  if (paused || document.hidden || offscreen) return;
+  function advance() {
+    frame = (frame + 1) % playing.data.count;
+    playing.paint(ctxOf($('#pv')), frame);
+    if (!frame && !playing.data.loop) { paused = true; scheduleMotion(); }
+    else playTimer = setTimeout(advance, playing.data.period);
+  }
+  playTimer = setTimeout(advance, playing.data.period);
+}
+function previewMotion(motion) {
+  const restart = motion?.item !== playing?.item || motion?.data.period !== playing?.data.period ||
+    motion?.data.loop !== playing?.data.loop;
+  if (restart) { paused = reduceMotion.matches; frame = 0; }
+  playing = motion;
+  if (motion && frame) motion.paint(ctxOf($('#pv')), frame);
+  if (restart) scheduleMotion();
+}
+playMotion.onclick = () => { paused = !paused; scheduleMotion(); };
+reduceMotion.addEventListener('change', () => {
+  if (reduceMotion.matches) { paused = true; scheduleMotion(); }
+});
+if (window.IntersectionObserver) new IntersectionObserver(([entry]) => {
+  offscreen = !entry.isIntersecting; scheduleMotion();
+}).observe($('#pv'));
+
 function draw() {
   const now = beijingNow();
   const area = $('#handles'), live = $('.live');
   // 输入中的不完整周次等保留上一帧，但不允许继续操作已经失效的组件。
   try { validateActive(state); } catch {
+    previewMotion();
     boxes = {}; drag = null; area.replaceChildren();
     live.textContent = '预览已暂停'; live.classList.add('paused');
     $('#curWeek').textContent = '';
@@ -170,6 +213,7 @@ function draw() {
   const view = compose(state, now);
   boxes = view.boxes;
   ctxOf($('#pv')).drawImage(view.preview, 0, 0);
+  previewMotion(view.motion);
   const week = Timetable.weekOf(state.semesterStart, now.date);
   $('#curWeek').textContent = week < 1 ? '尚未开学，开学后显示教学周' : week > 99 ? '学期已超过 99 周，请检查开学日期' : `今天是第 ${week} 周`;
   for (const el of [...area.children]) if (!boxes[el.dataset.key]) el.remove();
@@ -182,7 +226,7 @@ function draw() {
     el.setAttribute('aria-label', `${layerName(key)}，点按编辑，方向键移动`);
     el.classList.toggle('selected', !$('#widgets').hidden && selected === key);
     Object.assign(el.style, { left: `${100*b.x/W}%`, top: `${100*b.y/H}%`, width: `${100*b.width/W}%`,
-      height: `${100*b.height/H}%`, zIndex: key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
+      height: `${100*b.height/H}%`, zIndex: layer(key).kind === 'motion' ? 8 : key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
   }
 }
 function changed(continuous = false) {
@@ -302,17 +346,19 @@ $('#picture').onchange = async e => {
   finally { URL.revokeObjectURL(url); }
 };
 function pruneImages() {
+  const used = new Set(state.design.decor.flatMap(imageSources));
   for (const src of images.keys()) {
-    if (src !== state.design.bg.photo && !state.design.decor.some(item => item.data === src)) images.delete(src);
+    if (src !== state.design.bg.photo && !used.has(src)) images.delete(src);
   }
 }
 
 // 组件列表、属性面板与画布共用同一组选中对象。
 function renderLayers() {
+  $('#addMotion').hidden = state.design.decor.some(item => item.kind === 'motion');
   const keys = [...Object.keys(builtins), ...state.design.decor.map((_, i) => 'custom' + i)];
   $('#layers').innerHTML = keys.map(key => {
     const item = layer(key), name = esc(layerName(key));
-    const symbol = builtins[key] ? builtins[key][1] : { text: 'type', image: 'photo', badge: 'layersIcon' }[item.kind];
+    const symbol = builtins[key] ? builtins[key][1] : { text: 'type', image: 'photo', badge: 'layersIcon', motion: 'motionIcon' }[item.kind];
     return `<div class="layer ${selected === key ? 'active' : ''}">
       <button data-layer="${key}" aria-pressed="${selected === key}">${icon(symbol)}<span>${name}</span></button>
       ${builtins[key] ? `<label><input type="checkbox" data-toggle="${key}" aria-label="显示${name}" ${item.on ? 'checked' : ''}></label>` : ''}
@@ -345,6 +391,55 @@ function addDecor(item) {
 $('#addBadge').onclick = () => addDecor(Badge.create());
 $('#back').onclick = () => selectLayer('');
 $('#addText').onclick = () => addDecor({ kind: 'text', text: '我的文字', color: '#ffffff', size: 28 });
+function effectThumb(preset) {
+  const c = Motion.effect(preset, preset === 'meteor' ? 1 : 6);
+  c.setAttribute('aria-hidden', 'true');
+  return c;
+}
+$('#addMotion').prepend(effectThumb('spark'));
+$('#addMotion').onclick = () => {
+  addDecor(Motion.create());
+  $('#motionChoices [aria-pressed=true]')?.focus({preventScroll:true});
+};
+function motionFields(o) {
+  const speeds = [...new Set([500,333,250,200,167,125,100,o.period])].sort((a,b) => b-a);
+  return `<div id="motionChoices" class="trio">${Object.entries(Motion.presets).map(([key,name]) =>
+    `<button class="effect" data-effect="${key}" aria-pressed="${o.preset === key}"><span>${name}</span></button>`).join('')}</div>
+    <button id="loadMotion" aria-describedby="motionInfo">${icon('upload')}${o.preset ? '导入动图或图片序列' : '更换动图（' + o.frames.length + ' 帧）'}</button>
+    <p class="muted" id="motionInfo">${o.preset ? '选一张 GIF 或动态 WebP，或多选 2–16 张同尺寸图片。图片按文件名排序，动图最多保留 16 帧。' : '点选下方画面暂停查看，表盘封面使用第一帧。'}</p>
+    ${o.preset ? '' : '<div id="frameStrip"></div>'}
+    <div class="pair" id="motionSettings">
+      <label class="field" for="motionMode">手环播放<select id="motionMode" data-prop="loop"><option value="once">亮屏播一次</option><option value="loop" ${o.loop?'selected':''}>亮屏时循环</option></select></label>
+      <label class="field" for="motionSpeed">播放速度<select id="motionSpeed" data-prop="period">${speeds.map(ms =>
+        `<option value="${ms}" ${ms === o.period ? 'selected' : ''}>${+(1000/ms).toFixed(1)} 帧/秒</option>`).join('')}</select></label>
+    </div>`;
+}
+function replaceMotion(item) {
+  state.design.decor[Number(selected.slice(6))] = item;
+  pruneImages(); changed(); renderLayers(); showProperties();
+}
+$('#motionFile').onchange = async e => {
+  const files = [...e.target.files], item = layer(selected), button = $('#loadMotion');
+  e.target.value = '';
+  if (!files.length || item?.kind !== 'motion') return;
+  const label = [...button.childNodes];
+  button.disabled = true; button.textContent = '正在拆分动图…';
+  try {
+    const { frames, period, originalCount } = await Motion.read(files);
+    const source = { frames, period, preset:'' };
+    Motion.validate({ ...item, ...source });
+    const loaded = await decodeImages(frames);
+    if (layer(selected) !== item || button !== $('#loadMotion')) return;
+    loaded.forEach((img, src) => images.set(src, img));
+    replaceMotion({ ...item, ...source });
+    $('#loadMotion').focus({preventScroll:true});
+    tell((originalCount > frames.length ? `已从 ${originalCount} 帧中抽取 ${frames.length} 帧` : `已导入 ${frames.length} 帧`) + '，按固定速度播放');
+  } catch (err) {
+    tell('导入失败：' + (err instanceof DOMException ? '无法解码，请检查动图是否完整' : err.message), true);
+  } finally {
+    if (button === $('#loadMotion')) { button.disabled = false; button.replaceChildren(...label); }
+  }
+};
 function showProperties() {
   const pane = $('#properties'), b = boxes[selected];
   $('#inspector').hidden = !selected; $('#catalog').hidden = !!selected;
@@ -352,7 +447,7 @@ function showProperties() {
   $('#classes').hidden = selected !== 'cards';
   if (!selected) return;
   const o = layer(selected), kind = builtins[selected] ? selected : o.kind;
-  const title = builtins[selected] ? layerName(selected) : { text:'自制文字', image:'图片贴纸', badge:'自制数据组件' }[kind];
+  const title = builtins[selected] ? layerName(selected) : { text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸' }[kind];
   const range = (label, key, low, high) => `<label class="range">${label}<input type="range" data-prop="${key}" min="${low}" max="${high}" value="${o[key]}"><output>${o[key]}</output></label>`;
   const max = kind === 'date' && !o.short ? 24 : sizes[kind]?.[1];
   pane.innerHTML = `<div class="line"><h3>${title}</h3>${builtins[selected] ? `<label class="choice"><input type="checkbox" data-prop="on" ${o.on ? 'checked' : ''}>显示在表盘上</label>` : '<button class="plain danger" id="delDecor">移除组件</button>'}</div>
@@ -361,11 +456,23 @@ function showProperties() {
         <option value="bold" ${o.face==='bold'?'selected':''}>粗体</option><option value="light" ${o.face==='light'?'selected':''}>常规</option><option value="serif" ${o.face==='serif'?'selected':''}>衬线</option>
       </select></label><label class="field">时间格式<select data-prop="twelve"><option value="24">24 小时制</option><option value="12" ${o.twelve?'selected':''}>12 小时制</option></select></label></div>` : ''}
     ${kind === 'badge' ? Badge.fields(o) : ''}
+    ${kind === 'motion' ? motionFields(o) : ''}
     ${kind === 'text' ? `<label class="field">文字内容<input id="caption" data-prop="text" maxlength="48" value="${esc(o.text)}"></label>` : ''}
     ${kind === 'date' ? `<label class="choice"><input type="checkbox" data-prop="short" ${o.short ? '' : 'checked'}>显示年份和时段</label>` : ''}
-    ${sizes[kind] ? range(kind === 'image' ? '图片大小' : kind === 'badge' ? '组件宽度' : '字号', 'size', sizes[kind][0], max) : ''}
+    ${sizes[kind] ? range(kind === 'motion' ? '动图大小' : kind === 'image' ? '图片大小' : kind === 'badge' ? '组件宽度' : '字号', 'size', sizes[kind][0], max) : ''}
     ${['clock','date','week','text','badge'].includes(kind) ? `<label class="choice"><input type="color" data-prop="color" value="${o.color}">文字颜色</label>` : ''}
-    ${b ? range('左右位置','x',b.minX,b.maxX) + range('上下位置','y',b.minY,b.maxY) + '<button class="plain" id="center">水平居中</button>' : ''}`;
+    ${b ? range('左右位置','x',b.minX,b.maxX) + range('上下位置','y',b.minY,b.maxY) + '<button class="plain" id="center">水平居中</button>' : ''}
+    ${kind === 'motion' ? '<p class="motionNote">实验功能 · 每张表盘限一个动图。循环播放可能更耗电，实际效果请在手环上确认。</p>' : ''}`;
+  if (kind === 'motion') {
+    for (const btn of pane.querySelectorAll('[data-effect]')) btn.prepend(effectThumb(btn.dataset.effect));
+    o.frames.forEach((src, i) => {
+      const btn = document.createElement('button'), img = images.get(src);
+      btn.dataset.frame = i; btn.setAttribute('aria-label', `暂停并预览第 ${i+1} 帧`);
+      if (paused && playing && frame === i) btn.setAttribute('aria-current', 'true');
+      const thumb = canvas(img.width, img.height);
+      ctxOf(thumb).drawImage(img,0,0); btn.append(thumb); $('#frameStrip').append(btn);
+    });
+  }
 }
 function syncPosition() {
   const b = boxes[selected];
@@ -380,6 +487,8 @@ function syncPosition() {
 $('#properties').oninput = e => {
   const el = e.target, prop = el.dataset.prop, o = layer(selected);
   if (prop === 'on') { o.on = el.checked; renderLayers(); }
+  else if (prop === 'loop') o.loop = el.value === 'loop';
+  else if (prop === 'period') o.period = +el.value;
   else if (prop === 'twelve') o.twelve = el.value === '12';
   else if (prop === 'short') {
     o.short = !el.checked;
@@ -396,7 +505,17 @@ $('#properties').oninput = e => {
   }
 };
 $('#properties').onclick = e => {
-  if (e.target.id === 'badgeImage') pickPicture('icon');
+  const effect = e.target.closest('[data-effect]');
+  const tile = e.target.closest('[data-frame]');
+  if (tile && playing) {
+    paused = true; frame = +tile.dataset.frame;
+    playing.paint(ctxOf($('#pv')),frame); scheduleMotion();
+  } else if (effect) {
+    const preset = effect.dataset.effect;
+    replaceMotion({ ...layer(selected), preset, frames:[] });
+    $(`[data-effect="${preset}"]`).focus({preventScroll:true});
+  } else if (e.target.closest('#loadMotion')) $('#motionFile').click();
+  else if (e.target.id === 'badgeImage') pickPicture('icon');
   else if (e.target.id === 'clearBadgeImage') {
     layer(selected).data = ''; pruneImages(); changed(); showProperties();
   } else if (e.target.id === 'delDecor') {
@@ -530,6 +649,7 @@ function component(key, item) {
   const keys = builtins[key] ? Object.keys(defaults()[key]) : {
     text: ['x','y','size','text','color'], image: ['x','y','size','data'],
     badge: ['x','y', ...Object.keys(Badge.create())],
+    motion: ['x','y', ...Object.keys(Motion.create())],
   }[key];
   const copy = {};
   for (const field of keys) copy[field] = item[field];
@@ -547,15 +667,18 @@ $('#partFile').onchange = async e => {
   try {
     if (file.size > 2*1024*1024) throw new Error('组件文件不能大于 2 MB');
     const { kind, component: raw } = JSON.parse(await file.text());
-    if (![...Object.keys(builtins),'text','image','badge'].includes(kind) || !raw) throw new Error('请选择表盘组件 JSON');
+    if (![...Object.keys(builtins),'text','image','badge','motion'].includes(kind) || !raw) throw new Error('请选择表盘组件 JSON');
     const item = component(kind, raw), design = defaults();
     if (builtins[kind]) {
       design[kind] = item; checkDesign(design);
       state.design[kind] = { ...item, on:true }; changed(); selectLayer(kind);
     } else {
-      if (state.design.decor.length >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
       item.kind = kind; design.decor = [item]; checkDesign(design);
-      const loaded = await decodeImages([item.data]);
+      const owner = state;
+      const loaded = await decodeImages(imageSources(item));
+      if (state !== owner) return;
+      if (state.design.decor.length >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
+      if (kind === 'motion' && state.design.decor.some(o => o.kind === 'motion')) throw new Error('每张表盘只能添加一个动图，请先移除原动图');
       loaded.forEach((img, src) => images.set(src, img));
       addDecor(item);
     }
@@ -598,6 +721,7 @@ async function start() {
   window.addEventListener('pagehide', () => { if (saveTimer) persist(); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) draw(); else if (saveTimer) persist();
+    scheduleMotion();
   });
   function tick() {
     if (!document.hidden) draw();

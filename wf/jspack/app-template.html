@@ -83,6 +83,17 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #templateList .tile span{padding:18px 6px 5px;text-align:center;font-size:.76rem}
 @media(max-width:800px){.hint button{min-height:32px;width:36px}.hint{font-size:.73rem}.hint span{margin-left:1px}.hint svg{width:22px;height:22px}#msg{font-size:.84rem;padding:10px 14px}}
 @media(max-width:800px) and (min-height:680px){html{scroll-padding-top:calc(37dvh + 66px)}.viewer{margin-bottom:8px}}
+#addMotion{margin-top:10px;padding:9px 13px 9px 9px;width:100%;justify-content:start;gap:12px;text-align:left;white-space:normal}
+#addMotion canvas{width:56px;border-radius:7px;background:linear-gradient(140deg,#10193e,#42417a)}#addMotion small{display:block;margin-top:2px}#addMotion svg{margin-left:auto;color:var(--blue)}
+#motionChoices{gap:10px;margin:14px 0}.effect{padding:0;display:grid;gap:0;grid-template-columns:minmax(0,1fr);overflow:hidden;border-radius:12px;font-size:.84rem}
+.effect canvas{display:block;width:100%;height:68px;object-fit:contain;background:linear-gradient(145deg,#101632,#343967)}.effect span{padding:7px 0}
+.effect[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:1px;color:var(--blue);background:var(--tint)}.effect[aria-pressed=true] span:before{content:'✓ ';font-weight:700}
+#loadMotion{width:100%;color:var(--blue)}#motionInfo{margin:8px 0 0}#motionSettings{margin:13px 0 9px}#motionSettings .field{margin-top:0}
+#frameStrip{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:8px}#frameStrip button{min-height:0;height:36px;padding:0;overflow:hidden;border-radius:6px;background:#202b43}
+#frameStrip canvas{display:block;width:100%;height:100%;object-fit:contain}#frameStrip [aria-current]{outline:2px solid var(--blue);outline-offset:1px}
+#playMotion{width:auto;padding:0 10px;gap:4px;color:var(--blue);font-size:inherit}#playMotion svg{width:16px;height:16px}#playMotion:not([hidden])~span{display:none}
+.motionNote{padding:10px 12px;background:var(--soft);border-radius:10px;color:#505d74;font-size:.81rem;margin-top:12px}
+@media(max-width:800px){.effect canvas{height:52px}#addMotion small{font-size:.75rem}#motionSettings select{font-size:.9rem}}
 </style>
 </head>
 <body>
@@ -100,6 +111,9 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 <symbol id="palette" viewBox="0 0 24 24"><path d="M21.5 12a9.5 9.5 0 1 0-10 9.5c3 .2 3.6-1.1 2.5-3-1-2 0-3 2-3h2a3.5 3.5 0 0 0 3.5-3.5Z"/><circle cx="7" cy="11" r=".8"/><circle cx="11" cy="7" r=".8"/><circle cx="16" cy="9" r=".8"/></symbol>
 <symbol id="type" viewBox="0 0 24 24"><path d="M4 7V4h16v3M12 4v16m-4 0h8"/></symbol>
 <symbol id="clockIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="motionIcon" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 8h18M7 4v4m5-4v4m5-4v4m-7 3 5 3-5 3z"/></symbol>
+<symbol id="playIcon" viewBox="0 0 24 24"><path d="M6 4 19 12 6 20Z"/></symbol>
+<symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
 </defs></svg>
 <header><div class="shell head">
   <div class="brand"><svg class="logo" aria-hidden="true"><use href="#watch"/></svg><h1>表盘工坊</h1><span class="model">小米手环 8 Pro</span></div>
@@ -123,6 +137,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
     <div class="hint">
       <button id="undo" aria-label="撤销" title="撤销" disabled><svg aria-hidden="true"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8"/></svg></button>
       <button id="redo" aria-label="重做" title="重做" disabled><svg aria-hidden="true"><path d="m15 5 6 6-6 6m5-6H10q-7 0-7 8"/></svg></button>
+      <button id="playMotion" hidden></button>
       <span>点按编辑，拖动或用方向键移动</span>
     </div>
   </section>
@@ -164,6 +179,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
           <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
           <button id="addImage"><svg aria-hidden="true"><use href="#photo"/></svg>添加图片</button>
         </div>
+        <button id="addMotion"><span><strong>添加动图</strong><small>内置特效、GIF 或多张图片</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
         <div class="pair tools">
           <button id="addBadge"><svg aria-hidden="true"><use href="#layersIcon"/></svg>自制数据组件</button>
           <button id="importPart"><svg aria-hidden="true"><use href="#open"/></svg>导入组件</button>
@@ -190,18 +206,20 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         </div>
       </section>
     </div>
-    <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。相同 ID 会替换旧表盘。需要以后再改？用「保存工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
+    <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图实验版为 167200917，相同 ID 会替换旧表盘。需要以后再改？用「保存工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
   </div>
 </main>
 <input type="file" id="cfgFile" accept=".json,application/json" hidden>
 <input type="file" id="partFile" accept=".json,application/json" hidden>
 <input type="file" id="picture" accept="image/png,image/jpeg,image/webp" hidden>
+<input type="file" id="motionFile" accept="image/gif,image/webp,image/png,image/jpeg" multiple hidden>
 <p id="msg" role="status"></p><p id="moved" class="sr" aria-live="polite"></p>
 <script>/*__FACEPACK__*/</script>
 <script>/*__TIMETABLE__*/</script>
 <script>const LUA_LOGIC = __LUA_LOGIC__;
 /*__BACKGROUNDS__*/
 /*__BADGE__*/
+/*__MOTION__*/
 /*__DESIGNER__*/
 </script>
 <script>/*__EDITOR__*/</script>

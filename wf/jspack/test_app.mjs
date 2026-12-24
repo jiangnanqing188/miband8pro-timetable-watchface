@@ -27,7 +27,7 @@ sandbox.self = sandbox;
 vm.createContext(sandbox);
 
 for (const code of scripts.slice(0, -1)) vm.runInContext(code, sandbox);
-const { defaults, compose, buildFace, images, Badge, beijingNow } = vm.runInContext('({ defaults, compose, buildFace, images, Badge, beijingNow })', sandbox);
+const { defaults, compose, buildFace, images, Badge, Motion, beijingNow } = vm.runInContext('({ defaults, compose, buildFace, images, Badge, Motion, beijingNow })', sandbox);
 // 固定在第 9 周周二 08:30（UTC+8），隐藏测试的课程正在上课。
 vm.runInContext('Date.now = () => Date.UTC(2026, 10, 3, 0, 30)', sandbox);
 
@@ -237,10 +237,57 @@ ok('跨午夜只有动态图层变化，底图不包含实时读数', v1.bg.toDa
 const noTerm = { ...empty, semesterStart: '', courses: [{name:'未填写完'}] };
 ok('不使用教学周或课表时，未填完的课程和日期不影响导出', Buffer.from(buildFace(noTerm)).equals(plainFace));
 
-// 两种实际打包提取的脚本供 test_lua_from_face.mjs 使用。
+console.log('动图组件');
+const animated = { ...empty, design: defaults() };
+const frames = ['#ff0000','#00ff00','#0000ff'].map((color, i) => {
+  const c = createCanvas(64, 32), x = c.getContext('2d');
+  x.fillStyle = color; x.fillRect(i*20, 0, 20, 32);
+  const src = c.toDataURL('image/png'); images.set(src, c);
+  return src;
+});
+const sticker = { ...Motion.create(), preset:'', x:112, y:210, size:64, period:200, frames };
+Motion.validate(sticker);
+animated.design.decor.push(sticker);
+const still = compose(animated), packOnce = Buffer.from(buildFace(animated)), once = unpack(packOnce);
+const tileNames = [...once.files.keys()].filter(k => /^lua\/m\d+\.png$/.test(k));
+ok('动图另用独立 ID，普通表盘不含动图资源', packOnce.toString('ascii',0x28,0x31) === '167200917' &&
+   !plain.lua.includes('M.MOTION =') && ![...plain.files.keys()].some(k => /^lua\/m\d+\.png$/.test(k)));
+ok('三张透明 PNG 独立打包，未写进静态背景或 Lua 字符串', once.files.get('lua/bg.png').equals(plain.files.get('lua/bg.png')) &&
+   !once.lua.includes('data:image') && tileNames.length === 3 && frames.every((s,i) =>
+     once.files.get(`lua/m${i+1}.png`).equals(Buffer.from(s.split(',')[1], 'base64'))));
+const pv = createCanvas(336, 480), pen = pv.getContext('2d');
+const pixel = (ctx,x,y) => Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
+still.motion.paint(pen, 0);
+ok('封面总是第一帧，动图中心点转换为手环左上角', still.preview.toDataURL() === pv.toDataURL() &&
+   pixel(pen,80,210) === 'ff0000ff' && still.boxes.custom0.x === 80 && still.boxes.custom0.height === 32);
+still.motion.paint(pen, 1);
+ok('换帧清除前帧残影，不重画时钟到背景', pixel(pen,80,210) === pixel(still.bg.getContext('2d'),80,210) &&
+   pixel(pen,100,210) === '00ff00ff' && packOnce.equals(Buffer.from(buildFace(animated))));
+sticker.loop = true;
+const loop = unpack(Buffer.from(buildFace(animated)));
+ok('两种播放模式共用相同帧资源', once.lua !== loop.lua && tileNames.every(k => once.files.get(k).equals(loop.files.get(k))));
+for (const preset of Object.keys(Motion.presets)) {
+  const item = { ...Motion.create(), x: 0, y: 480, size:160, preset };
+  Motion.validate(item);
+  animated.design.decor = [item];
+  const pack = unpack(Buffer.from(buildFace(animated)));
+  const first = pack.files.get('lua/m1.png');
+  ok(`${Motion.presets[preset]} 12 帧可切换，拖至边缘不越界`, first.readUInt32BE(16) === 160 &&
+     first.readUInt32BE(20) === 120 && item.x === 88 && item.y === 348 && !first.equals(pack.files.get('lua/m12.png')));
+}
+for (const bad of [{period:99}, {loop:'false'}, {preset:'__proto__'}, {frames:frames.slice(0,1)},
+  {frames:Array(17).fill(frames[0])}, {frames:[frames[0],'https://invalid/']},
+  {frames:[frames[0], createCanvas(64,33).toDataURL('image/png')]},
+  {frames:[frames[0], createCanvas(161,33).toDataURL('image/png')]}]) {
+  assert.throws(() => Motion.validate({...sticker,...bad}), /动图/);
+}
+
+// 实际打包提取的脚本供 test_lua_from_face.mjs 使用。
 if (!fail) {
   fs.writeFileSync(path.join(root, 'out/_extracted_main.lua'), lua);
   fs.writeFileSync(path.join(root, 'out/_extracted_custom.lua'), customPack.lua);
+  fs.writeFileSync(path.join(root, 'out/_extracted_motion.lua'), once.lua);
+  fs.writeFileSync(path.join(root, 'out/_extracted_loop.lua'), loop.lua);
   fs.writeFileSync(path.join(root, 'out/kebiao-app.face'), face);
   console.log(`\n已写出 out/kebiao-app.face（${(face.length / 1024).toFixed(0)} KB）`);
 }

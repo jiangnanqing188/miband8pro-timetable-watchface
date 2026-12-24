@@ -124,6 +124,9 @@ end
 
 -- 背景包含所有静态文字和图片。旧版电脑生成的数据不带 BACKGROUND 和开关。
 if D.BACKGROUND then paint(glyph_slot("bg.png"), "bg.png", 0, 0) end
+-- 动图在背景与数据图元之间，所有帧共用一个图片对象。
+local motion = D.MOTION
+local motion_obj = motion and glyph_slot("m1.png")
 local DATE_n, CARD_n, WEEK_n = 16, 2, 4
 local function pool(enabled, count, file)
     if enabled == false then return nil end
@@ -329,10 +332,34 @@ local timer = lvgl.Timer {
     cb = function() pcall(render, os.time()) end,
 }
 
-pageOnPause = function() timer:pause() end
+local motion_timer, frame
+local function show_frame(i)
+    frame = i
+    paint(motion_obj, "m" .. i .. ".png", motion.x, motion.y)
+end
+
+if motion then
+    show_frame(1)
+    motion_timer = lvgl.Timer {
+        period = motion.period,
+        cb = function()
+            show_frame(frame % motion.count + 1)
+            if frame == 1 and not motion.loop then motion_timer:pause() end
+        end,
+    }
+end
+
+pageOnPause = function()
+    timer:pause()
+    if motion_timer then motion_timer:pause() end
+end
 pageOnResume = function()
     timer:resume()
     pcall(render, os.time())
+    if motion_timer then
+        show_frame(1)
+        motion_timer:resume()
+    end
 end
 
 pcall(render, os.time())

@@ -189,7 +189,7 @@
     return map;
   }
 
-  /** 生成 data.lua：坐标、图元宽度、课程表 */
+  /** 生成 data.lua：坐标、动图、图元宽度、课程表 */
   function buildDataLua(o) {
     const L = o.layout;
     const lines = [];
@@ -206,6 +206,21 @@
       lines.push(`M.LAYOUT.short_date = ${L.shortDate}`);
       lines.push(`M.LAYOUT.twelve = ${!!L.twelve}`);
       lines.push('M.BACKGROUND = true');
+    }
+    const motion = o.motion;
+    if (motion != null) {
+      const fields = ['x', 'y', 'count', 'period', 'loop'];
+      const keys = typeof motion === 'object' && !Array.isArray(motion) ? Reflect.ownKeys(motion) : [];
+      if (keys.length !== fields.length || !fields.every(k => keys.includes(k))) {
+        throw new Error('动图配置只能包含 x、y、count、period、loop 五个字段');
+      }
+      const { x, y, count, period, loop } = motion;
+      const integer = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+      if (!integer(x, 0, 335) || !integer(y, 0, 479) || !integer(count, 2, 16) ||
+          !integer(period, 100, 500) || typeof loop !== 'boolean') {
+        throw new Error('动图的坐标、帧数、帧间隔或循环设置无效');
+      }
+      lines.push(`M.MOTION = { x=${x}, y=${y}, count=${count}, period=${period}, loop=${loop} }`);
     }
     if (o.badges?.length) {
       lines.push('M.BADGES = {');

@@ -1,6 +1,6 @@
 // 把 .face 里的 main.lua 抠出来，在真 Lua VM（fengari）里跑一遍
 //   node wf/jspack/test_lua_from_face.mjs
-// 用 LVGL 桩核对包中脚本实际显示的图元、坐标与课卡，不代替实机验证。
+// 用 LVGL 桩核对包中脚本的图元、坐标、课卡与定时器，不代替实机验证。
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -11,29 +11,41 @@ const { lua, lauxlib, lualib, to_luastring, to_jsstring } = require('fengari');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
-const src = path.join(root, 'out/_extracted_main.lua');
-if (!fs.existsSync(src)) {
-  console.error('先跑 wf/jspack/test_app.mjs 生成 out/_extracted_main.lua');
-  process.exit(1);
-}
-const mainLua = fs.readFileSync(src, 'utf8');
 
 const L = lauxlib.luaL_newstate();
 lualib.luaL_openlibs(L);
 
 const PRELUDE = `
+WF, pageOnPause, pageOnResume = nil, nil, nil
+NOW = ${Date.parse('2026-11-08T23:59:00+08:00') / 1000}
+os.time = function() return NOW end
+CREATED, TIMERS = {}, {}
 local ALL = {}
 local function obj(props)
   local o = { props = {}, flags = {} }
   for k, v in pairs(props or {}) do o.props[k] = v end
   ALL[#ALL + 1] = o
+  if o.props.src then CREATED[#CREATED + 1] = o.props.src end
   function o:set(q) for k, v in pairs(q) do self.props[k] = v end end
   function o:add_flag(f) self.flags[f] = true end
   function o:clear_flag(f) self.flags[f] = nil end
   function o:Image(p) return obj(p) end
-  function o:pause() end
-  function o:resume() end
   return o
+end
+local function timer(p)
+  local t = { period = p.period, cb = p.cb, paused = false }
+  function t:pause() self.paused = true end
+  function t:resume() self.paused = false end
+  TIMERS[#TIMERS + 1] = t
+  return t
+end
+-- 手动触发指定周期的所有活动定时器，返回实际调用次数以检测重复注册。
+function TICK(period)
+  local fired = 0
+  for _, t in ipairs(TIMERS) do
+    if t.period == period and not t.paused then t.cb(); fired = fired + 1 end
+  end
+  return fired
 end
 package.loaded["lvgl"] = nil
 package.preload["lvgl"] = function()
@@ -44,7 +56,7 @@ package.preload["lvgl"] = function()
     FLAG = { HIDDEN = 4, EVENT_BUBBLE = 2, SCROLLABLE = 1, CLICKABLE = 3 },
     Object = function(_, p) return obj(p) end,
     Image = function(_, p) return obj(p) end,
-    Timer = function(p) local t = obj(p); t.cb = p.cb; return t end,
+    Timer = timer,
   }
 end
 package.preload["dataman"] = function() return { subscribe = function() end } end
@@ -73,8 +85,16 @@ function run(name, code) {
   }
 }
 
-run('prelude', PRELUDE);
-run('main.lua(from face)', mainLua);
+function loadFace(name) {
+  const file = `out/_extracted_${name}.lua`;
+  const src = path.join(root, file);
+  if (!fs.existsSync(src)) {
+    console.error(`先跑 wf/jspack/test_app.mjs 生成 ${file}`);
+    process.exit(1);
+  }
+  run('prelude', PRELUDE);
+  run(`${name} face`, fs.readFileSync(src, 'utf8'));
+}
 
 const HELPERS = String.raw`
 local pass, fail = 0, 0
@@ -105,6 +125,7 @@ end
 
 `;
 const TEST = String.raw`
+ok("静态表盘只有分钟定时器", WF.D.MOTION == nil and #TIMERS == 1 and TIMERS[1].period == 60000)
 local r = WF.render(CST(2026, 11, 3, 8, 30))
 ok("包里的脚本能跑", type(r) == "table")
 ok("学期起始正确（第9周）", r.week == 9, r.week)
@@ -146,11 +167,11 @@ const SUMMARY = String.raw`
 print("SUMMARY\t" .. pass .. "\t" .. fail)
 assert(fail == 0, fail .. " 项包内 Lua 断言失败")
 `;
+loadFace('main');
 run('tests', HELPERS + TEST + SUMMARY);
 
 // 使用全新的 LVGL 桩对象，逐个检查四个自制组件从周日切到周一的图元及坐标。
-run('prelude', PRELUDE);
-run('custom face', fs.readFileSync(path.join(root, 'out/_extracted_custom.lua'), 'utf8'));
+loadFace('custom');
 run('custom tests', HELPERS + String.raw`
 WF.render(CST(2026, 11, 8, 23, 59))
 ok("主时钟可用 12 小时制，数据卡仍是 24 小时制", glyphs(168, 20, {"t1","t1","tc","t5","t9"}) and
@@ -164,3 +185,52 @@ ok("周一切换到第十周，两个数字居中", glyphs(168, 304, {"b3_1"}) a
 WF.render(CST(2026, 8, 1, 12, 1))
 ok("开学前不伪造第一周", glyphs(168, 394, {"b4_s","b4_s"}), VISIBLE())
 ` + SUMMARY);
+
+// 不手调 WF.render：通过包内注册的回调验证首屏、换帧、跨分钟和页面生命周期。
+for (const [name, loop] of [['motion', false], ['loop', true]]) {
+  loadFace(name);
+  run(`${name} tests`, HELPERS + String.raw`
+local loop, motion, layout = ${loop}, WF.D.MOTION, WF.D.LAYOUT
+local function frame(i) return single("m" .. i .. ".png", 80, 210) end
+local function clock(keys) return glyphs(layout.clock_x, layout.clock_y, keys) end
+local function date(day, wd)
+  return glyphs(layout.date_x, layout.date_y, {"d1","d1","mo","d" .. day,"dd","sp","wk","w" .. wd})
+end
+local images, slots = #CREATED, 0
+for _, file in ipairs(CREATED) do
+  if file:match("/m%d+%.png$") then slots = slots + 1 end
+end
+ok("动图参数与打包一致，loop=${loop}", motion and motion.x == 80 and motion.y == 210 and
+   motion.count == 3 and motion.period == 200 and motion.loop == loop)
+ok("背景后、所有数据图元前只创建一个动图槽，初始显示第一帧", slots == 1 and
+   CREATED[1] == SCRIPT_PATH .. "bg.png" and CREATED[2] == SCRIPT_PATH .. "m1.png" and frame(1), VISIBLE())
+local before = {"t2","t3","tc","t5","t9"}
+ok("首次打开为北京时间周日 23:59", clock(before) and date(8, 7), VISIBLE())
+NOW = NOW + 60
+ok("200ms 只推进一帧，不刷新时钟", TICK(200) == 1 and frame(2) and clock(before), VISIBLE())
+ok("分钟定时器跨零点更新到周一 00:00，不改变帧", TICK(60000) == 1 and
+   clock({"t0","t0","tc","t0","t0"}) and date(9, 1) and frame(2), VISIBLE())
+ok("第三帧显示一个周期后回到第一帧", TICK(200) == 1 and frame(3) and TICK(200) == 1 and frame(1), VISIBLE())
+if loop then
+  ok("循环继续播放第二帧", TICK(200) == 1 and frame(2), VISIBLE())
+else
+  ok("单次播放结束后暂停在第一帧", TICK(200) == 0 and frame(1), VISIBLE())
+end
+NOW = NOW + 60
+local nextMinute = {"t0","t0","tc","t0","t1"}
+ok("动图播完一轮后分钟定时器照常工作", TICK(60000) == 1 and clock(nextMinute) and frame(loop and 2 or 1), VISIBLE())
+pageOnResume()
+ok("播完后恢复从第一帧重播", frame(1) and TICK(200) == 1 and frame(2), VISIBLE())
+pageOnPause()
+pageOnPause()
+NOW = NOW + 60
+ok("重复暂停后两个定时器均停止", TICK(200) == 0 and TICK(60000) == 0 and frame(2) and clock(nextMinute), VISIBLE())
+pageOnResume()
+ok("中途恢复立即校时并从第一帧重播", clock({"t0","t0","tc","t0","t2"}) and
+   frame(1) and TICK(200) == 1 and frame(2), VISIBLE())
+pageOnResume()
+NOW = NOW + 60
+ok("重复恢复仍从首帧开始，不叠加定时器或图元", frame(1) and TICK(200) == 1 and TICK(60000) == 1 and
+   frame(2) and clock({"t0","t0","tc","t0","t3"}) and #TIMERS == 2 and #CREATED == images, VISIBLE())
+` + SUMMARY);
+}

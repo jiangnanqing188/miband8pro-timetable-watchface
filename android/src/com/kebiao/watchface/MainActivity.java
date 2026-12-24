@@ -3,6 +3,7 @@ package com.kebiao.watchface;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -29,7 +30,9 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String PAGE = "file:///android_asset/index.html";
     private static final int PICK_FILE = 1, WRITE_DOWNLOADS = 2;
+    private static final int MAX_ANIMATION_FILES = 16;
     private static final String[] IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"};
+    private static final String[] ANIMATION_TYPES = {"image/gif", "image/webp", "image/png", "image/jpeg"};
     // 老系统的文件管理器可能不认识 .json，选中后再核对文件名。
     private static final String[] JSON_TYPES = {
             "application/json", "text/json", "text/plain", "application/octet-stream"};
@@ -37,6 +40,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private boolean pickingImage;
+    private boolean pickingAnimation;
     private boolean requestingWrite;
     private volatile boolean pageReady; // JS 桥接线程只读该标记，不跨线程调用 WebView。
 
@@ -86,21 +90,29 @@ public class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
-                if (!pageReady || fileCallback != null || params.getMode() != FileChooserParams.MODE_OPEN) {
+                int mode = params.getMode();
+                boolean multiple = mode == FileChooserParams.MODE_OPEN_MULTIPLE;
+                boolean image = false;
+                for (String type : params.getAcceptTypes()) {
+                    if (type.startsWith("image/")) image = true;
+                }
+                // 本地页只有动图入口允许多选，普通照片和 JSON 仍限单选。
+                boolean supported = mode == FileChooserParams.MODE_OPEN || (multiple && image);
+                if (!pageReady || fileCallback != null || !supported) {
                     callback.onReceiveValue(null);
                     return true;
                 }
                 fileCallback = callback;
-                pickingImage = false;
-                for (String type : params.getAcceptTypes()) {
-                    if (type.startsWith("image/")) pickingImage = true;
-                }
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-                        .setType(pickingImage ? "image/*" : "*/*")
-                        .putExtra(Intent.EXTRA_MIME_TYPES, pickingImage ? IMAGE_TYPES : JSON_TYPES);
+                pickingImage = image;
+                pickingAnimation = multiple;
                 try {
+                    String[] types = multiple ? ANIMATION_TYPES : image ? IMAGE_TYPES : JSON_TYPES;
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+                            .setType(image ? "image/*" : "*/*")
+                            .putExtra(Intent.EXTRA_MIME_TYPES, types);
                     startActivityForResult(pick, PICK_FILE);
                 } catch (ActivityNotFoundException | SecurityException e) {
                     finishPicker(null);
@@ -117,18 +129,22 @@ public class MainActivity extends Activity {
         return pageReady;
     }
 
-    private void finishPicker(Uri uri) {
+    private void finishPicker(Uri[] uris) {
         ValueCallback<Uri[]> callback = fileCallback;
         fileCallback = null;
-        if (callback != null) callback.onReceiveValue(uri == null ? null : new Uri[]{uri});
+        if (callback != null) callback.onReceiveValue(uris);
     }
 
-    private boolean accepts(Uri uri) {
+    private boolean accepts(Uri uri, int count) {
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
                 || checkUriPermission(uri, Process.myPid(), Process.myUid(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) return false;
         ContentResolver resolver = getContentResolver();
         String type = resolver.getType(uri);
+        if (pickingAnimation && count == 1) {
+            // 静态、动态 WebP 的 MIME 相同，实际帧数由编辑器解码时检查。
+            return "image/gif".equals(type) || "image/webp".equals(type);
+        }
         if (pickingImage) return Arrays.asList(IMAGE_TYPES).contains(type);
         if ("application/json".equals(type) || "text/json".equals(type)) return true;
         try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -142,12 +158,35 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != PICK_FILE || fileCallback == null) return;
-        Uri selected = null;
+        Uri[] selected = null;
         try {
             if (resultCode == RESULT_CANCELED || !pageReady) return;
-            Uri uri = data == null ? null : data.getData();
-            if (resultCode == RESULT_OK && accepts(uri)) selected = uri;
-            else showMessage(pickingImage ? "请选择可读取的 PNG、JPG 或 WebP 图片" : "请选择可读取的 JSON 文件");
+            if (resultCode != RESULT_OK || data == null) {
+                showMessage("无法获取所选文件，请重新选择");
+                return;
+            }
+            ClipData clip = data.getClipData();
+            int count = clip == null ? 1 : clip.getItemCount();
+            if (pickingAnimation && count > MAX_ANIMATION_FILES) {
+                showMessage("图片序列最多选择 " + MAX_ANIMATION_FILES + " 张，请重新选择");
+                return;
+            }
+            if (count < 1 || (!pickingAnimation && count != 1)) {
+                showMessage("请选择一个文件");
+                return;
+            }
+            Uri[] uris = new Uri[count];
+            for (int i = 0; i < count; i++) {
+                Uri uri = clip == null ? data.getData() : clip.getItemAt(i).getUri();
+                if (!accepts(uri, count)) {
+                    showMessage(pickingAnimation
+                            ? "请选择可读取的 GIF 或动态 WebP，或 2 至 " + MAX_ANIMATION_FILES + " 张 PNG/JPG/WebP 图片"
+                            : pickingImage ? "请选择可读取的 PNG、JPG 或 WebP 图片" : "请选择可读取的 JSON 文件");
+                    return;
+                }
+                uris[i] = uri;
+            }
+            selected = uris; // 整批通过校验后才交给 WebView。
         } catch (RuntimeException e) {
             showMessage("无法读取所选文件，请重新选择");
         } finally {

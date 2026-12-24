@@ -127,12 +127,13 @@ console.log('两张课卡：第三节与跨时段');
 
 console.log('data.lua / main.lua 生成');
 {
-  const dataLua = T.buildDataLua({
+  const input = {
     monday: { y: 2026, m: 9, d: 7 },
     layout: { clockY: 34, dateY: 126, card1Y: 186, card2Y: 328, cardX: 18, cardW: 300, cardH: 132 },
     widths: { t0: 49, d0: 11, tc: 23 },
     courses: [{ weekday: 2, from: 480, to: 575, normal: 'c0.png', hi: 'c0h.png', weeks: '9,12', name: '测试"课' }],
-  });
+  };
+  const dataLua = T.buildDataLua(input);
   ok('含 SEMESTER_MONDAY', dataLua.includes('M.SEMESTER_MONDAY = { y = 2026, m = 9, d = 7 }'));
   ok('含 LAYOUT', dataLua.includes('card_h = 132'));
   ok('含图元宽度', dataLua.includes('["t0"] = 49'));
@@ -140,6 +141,23 @@ console.log('data.lua / main.lua 生成');
   ok('周次展开成表', dataLua.includes('weeks={9,12}'));
   ok('引号转义', dataLua.includes('测试\\"课'));
   ok('以 return M 结尾', dataLua.trim().endsWith('return M'));
+
+  const withMotion = motion => T.buildDataLua({ ...input, motion });
+  const min = { x: 0, y: 0, count: 2, period: 100, loop: false };
+  const max = { x: 335, y: 479, count: 16, period: 500, loop: true };
+  ok('静态表盘不写动图配置', !dataLua.includes('M.MOTION') && withMotion(null) === dataLua);
+  ok('动图左上角、帧数、周期下限与单次播放', withMotion(min).includes(
+    'M.MOTION = { x=0, y=0, count=2, period=100, loop=false }'));
+  ok('动图坐标、帧数、周期上限与循环播放', withMotion(max).includes(
+    'M.MOTION = { x=335, y=479, count=16, period=500, loop=true }'));
+  for (const bad of [false, [], {}, { ...min, src: 'other.png' }, { ...min, loop: 'false' }, { ...min, loop: 0 }]) {
+    assert.throws(() => withMotion(bad), /动图/);
+  }
+  for (const key of ['x', 'y', 'count', 'period']) {
+    for (const value of [min[key] - 1, max[key] + 1, min[key] + 0.5, String(min[key]), NaN, '0 }; return M --']) {
+      assert.throws(() => withMotion({ ...min, [key]: value }), /动图/, `应拒绝动图 ${key}=${value}`);
+    }
+  }
 
   const mainLua = T.buildMainLua(dataLua, 'local x = 1');
   ok('内联成 DATA_INLINE', mainLua.includes('local DATA_INLINE = (function()'));

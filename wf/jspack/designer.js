@@ -170,6 +170,7 @@ function decoration(layer) {
 function compose(cfg, { date: now, hour, minute } = beijingNow()) {
   const d = cfg.design, boxes = {}, badges = [];
   const bg = background(d.bg, images), back = ctxOf(bg);
+  let motion;
   // 用最宽日期、两位周次和两张课卡限制拖动范围，换天后仍在屏内。
   function place(key, item, width, height, maxWidth = width, maxHeight = height) {
     const minX = 8 + Math.ceil(maxWidth / 2), maxX = W - 8 - Math.ceil(maxWidth / 2);
@@ -180,6 +181,22 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
     return box;
   }
   d.decor.forEach((item, i) => {
+    if (item.kind === 'motion') {
+      if (motion) throw new Error('每张表盘只能添加一个动图');
+      const frames = Motion.sequence(item), first = frames[0];
+      const scale = item.size / Math.max(first.width, first.height);
+      const w = Math.max(1, Math.round(first.width*scale)), h = Math.max(1, Math.round(first.height*scale));
+      const b = place('custom' + i, item, w, h);
+      const data = { x: b.x, y: b.y, count: frames.length, period: item.period, loop: item.loop };
+      // 用同一块局部画布缩放各帧。手环资源与浏览器预览的透明边缘和坐标一致。
+      const tile = canvas(w, h), pen = ctxOf(tile);
+      motion = { data, item, frame(index) {
+        pen.clearRect(0, 0, w, h);
+        pen.drawImage(frames[index], 0, 0, w, h);
+        return tile;
+      } };
+      return;
+    }
     const art = item.kind === 'badge' ? Badge.art(item) : { canvas: decoration(item) };
     const img = art.canvas, b = place('custom' + i, item, img.width, img.height);
     back.drawImage(img, b.x, b.y);
@@ -187,8 +204,8 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
       x: b.x + art.value.x, y: b.y + art.value.y });
   });
   const glyphs = glyphsFor(d, badges);
-  const preview = canvas(W, H), x = ctxOf(preview);
-  x.drawImage(bg, 0, 0);
+  const preview = canvas(W, H), front = motion ? canvas(W, H) : preview, x = ctxOf(front);
+  if (!motion) x.drawImage(bg, 0, 0);
   const day = (now.getDay() + 6) % 7 + 1, week = Timetable.weekOf(cfg.semesterStart, now);
   const min = hour * 60 + minute, phase = Timetable.phaseOf(min);
   const digits = (n, prefix = 'd') => [...String(n)].map(ch => prefix + ch);
@@ -230,7 +247,16 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
     dateX: d.date.x, dateY: d.date.y, dateOn: d.date.on, shortDate: d.date.short,
     weekX: d.week.x, weekY: d.week.y, weekOn: d.week.on, cardsOn: d.cards.on,
     cardX: d.cards.x - LAYOUT.cardW / 2, card1Y: d.cards.y, card2Y: d.cards.y + 142 };
-  return { preview, bg, boxes, layout, glyphs, colors, badges };
+  if (motion) {
+    // 仅编辑或时间变化时重排；换帧不重建字图、课卡和拖动选区。
+    motion.paint = (dest, index) => {
+      dest.drawImage(bg, 0, 0);
+      dest.drawImage(motion.frame(index), motion.data.x, motion.data.y);
+      dest.drawImage(front, 0, 0);
+    };
+    motion.paint(ctxOf(preview), 0);
+  }
+  return { preview, bg, boxes, layout, glyphs, colors, badges, motion };
 }
 
 function validateActive(cfg) {
@@ -241,10 +267,13 @@ function validateActive(cfg) {
 
 function buildFace(cfg) {
   validateActive(cfg);
-  const { preview, bg, layout, glyphs, colors, badges } = compose(cfg);
+  const { preview, bg, layout, glyphs, colors, badges, motion } = compose(cfg);
   const widths = {}, resources = [];
   function addPNG(name, img) { resources.push({ name: `lua/${name}.png`, bytes: canvasToBytes(img) }); }
   addPNG('bg', bg);
+  if (motion) {
+    for (let i = 0; i < motion.data.count; i++) addPNG('m' + (i+1), motion.frame(i));
+  }
   for (const [k, g] of Object.entries(glyphs)) { widths[k] = g.width; addPNG(k, g); }
   const courses = [];
   if (layout.cardsOn) {
@@ -262,8 +291,9 @@ function buildFace(cfg) {
   const usesTerm = layout.cardsOn || layout.weekOn || badges.some(b => b.source === 'week');
   const mon = usesTerm ? Timetable.mondayOf(Timetable.parseDate(cfg.semesterStart)) : new Date(1970, 0, 5);
   const data = Timetable.buildDataLua({ monday: { y: mon.getFullYear(), m: mon.getMonth()+1, d: mon.getDate() },
-    layout, widths, courses, badges });
+    layout, widths, courses, badges, motion: motion?.data });
   resources.unshift({ name: 'lua/main.lua', bytes: new TextEncoder().encode(Timetable.buildMainLua(data, LUA_LOGIC)) });
-  return FacePack.pack({ id: '167200916', name: layout.cardsOn ? '课表' : '我的表盘', resources,
+  // 实验动图使用独立 ID，不覆盖工坊原来的静态表盘。
+  return FacePack.pack({ id: motion ? '167200917' : '167200916', name: motion ? '动图表盘' : layout.cardsOn ? '课表' : '我的表盘', resources,
     preview: { rgba: ctxOf(preview).getImageData(0, 0, W, H).data, width: W, height: H } });
 }
