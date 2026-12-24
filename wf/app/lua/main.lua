@@ -122,15 +122,25 @@ local function paint(o, file, x, y, on)
     return WID[file:match("([^/]+)%.png$") or ""] or 0
 end
 
--- 图元池：时间 5 格 + 日期 16 格 + 卡片 2 张
-local CLOCK_n, DATE_n, CARD_n = 5, 16, 2
-local WEEK_n = 4                       -- 「第」+ 数字 + 「周」
-local clock_obj, date_obj, card_obj = {}, {}, {}
-for i = 1, CLOCK_n do clock_obj[i] = glyph_slot("t0.png") end
-for i = 1, DATE_n do date_obj[i] = glyph_slot("d0.png") end
-for i = 1, CARD_n do card_obj[i] = glyph_slot("empty_morning.png") end
-local week_obj = {}
-for i = 1, WEEK_n do week_obj[i] = glyph_slot("di.png") end
+-- 背景包含所有静态文字和图片。旧版电脑生成的数据不带 BACKGROUND 和开关。
+if D.BACKGROUND then paint(glyph_slot("bg.png"), "bg.png", 0, 0) end
+local DATE_n, CARD_n, WEEK_n = 16, 2, 4
+local function pool(enabled, count, file)
+    if enabled == false then return nil end
+    local slots = {}
+    for i = 1, count do slots[i] = glyph_slot(file) end
+    return slots
+end
+-- 每个自制组件只给动态数据分配图片；标题、图标和形状已经合并进背景。
+for i, b in ipairs(D.BADGES or {}) do
+    b.prefix = "b" .. i .. "_"
+    local count = ({ clock = 5, date = 5, weekday = 1, week = 2 })[b.source]
+    b.slots = pool(true, count, b.prefix .. (b.source == "weekday" and "1.png" or "0.png"))
+end
+local clock_obj = pool(L.clock_on, 5, "t0.png")
+local date_obj = pool(L.date_on, DATE_n, "d0.png")
+local week_obj = pool(L.week_on, WEEK_n, "di.png")
+local card_obj = pool(L.cards_on, CARD_n, "empty_morning.png")
 
 -- ---------------------------------------------------------------- 业务逻辑
 local function phase_of(minutes)
@@ -145,12 +155,14 @@ local function has_week(list, week)
 end
 
 -- 今天这一段的课，按开始时间排好
-local function courses_at(wd, week, phase)
+local function courses_at(wd, week, phase, now_min)
     local out = {}
     for _, c in ipairs(COURSES) do
         if c.day == wd and has_week(c.weeks, week) then
             local p = phase_of(c.from)
-            if p == phase then out[#out + 1] = c end
+            if p == phase or (now_min and c.from <= now_min and now_min < c.to) then
+                out[#out + 1] = c
+            end
         end
     end
     table.sort(out, function(a, b) return a.from < b.from end)
@@ -161,8 +173,27 @@ local function pad2(n)
     return string.format("%02d", n)
 end
 
+local function draw_badges(hh, mm, mo, day, wd, week)
+    for _, b in ipairs(D.BADGES or {}) do
+        local value
+        if b.source == "clock" then value = pad2(hh) .. "s" .. pad2(mm)
+        elseif b.source == "date" then value = pad2(mo) .. "s" .. pad2(day)
+        elseif b.source == "weekday" then value = tostring(wd)
+        else value = (week >= 1 and week <= 99) and tostring(week) or "ss" end
+        local width = 0
+        for j = 1, #value do width = width + WID[b.prefix .. value:sub(j, j)] end
+        local x = math.floor(b.x - width / 2)
+        for j, slot in ipairs(b.slots) do
+            if j <= #value then
+                x = x + paint(slot, b.prefix .. value:sub(j, j) .. ".png", x, b.y)
+            else show(slot, false) end
+        end
+    end
+end
+
 -- 画时钟 HH:MM
 local function draw_clock(hh, mm)
+    if L.twelve then hh = (hh + 11) % 12 + 1 end
     local s = pad2(hh) .. ":" .. pad2(mm)
     local total = 0
     for i = 1, 5 do
@@ -170,7 +201,7 @@ local function draw_clock(hh, mm)
         local key = (ch == ":") and "tc" or ("t" .. ch)
         total = total + (WID[key] or 0)
     end
-    local x = math.floor((W - total) / 2)
+    local x = math.floor((L.clock_x or W / 2) - total / 2)
     for i = 1, 5 do
         local ch = s:sub(i, i)
         local file = (ch == ":") and "tc.png" or ("t" .. ch .. ".png")
@@ -180,21 +211,22 @@ end
 
 -- 画日期：2026年11月3日 周X · 上午
 local function draw_date(y, mo, d, wd, phase_key)
-    local items = {}
-    local function add(t)
-        for ch in tostring(t):gmatch("%d") do items[#items + 1] = "d" .. ch end
-    end
     local seq = {}
-    seq[#seq + 1] = { txt = y, kind = "num" }
-    seq[#seq + 1] = { key = "y" }
+    if not L.short_date then
+        seq[#seq + 1] = { txt = y, kind = "num" }
+        seq[#seq + 1] = { key = "y" }
+    end
     seq[#seq + 1] = { txt = mo, kind = "num" }
     seq[#seq + 1] = { key = "mo" }
     seq[#seq + 1] = { txt = d, kind = "num" }
     seq[#seq + 1] = { key = "dd" }
+    if L.short_date then seq[#seq + 1] = { key = "sp" } end
     seq[#seq + 1] = { key = "wk" }
     seq[#seq + 1] = { key = "w" .. wd }
-    seq[#seq + 1] = { key = "sp" }
-    seq[#seq + 1] = { key = phase_key }   -- 不再画「·」：两位月日时会顶到屏幕边
+    if not L.short_date then
+        seq[#seq + 1] = { key = "sp" }
+        seq[#seq + 1] = { key = phase_key }
+    end
 
     local flat, total = {}, 0
     for _, it in ipairs(seq) do
@@ -208,7 +240,7 @@ local function draw_date(y, mo, d, wd, phase_key)
             total = total + (WID[it.key] or 0)
         end
     end
-    local x = math.floor((W - total) / 2)
+    local x = math.floor((L.date_x or W / 2) - total / 2)
     for i = 1, DATE_n do
         local key = flat[i]
         if key then
@@ -221,14 +253,19 @@ end
 
 -- 右上角：第 N 周（让"周数算得对不对"一眼可见）
 local function draw_week(week)
+    if week < 1 or week > 99 then
+        for i = 1, WEEK_n do show(week_obj[i], false) end
+        return
+    end
     local s = tostring(week)
     local seq = { "di" }
-    for ch in s:gmatch("%d") do seq[#seq + 1] = "d" .. ch end
-    seq[#seq + 1] = "wk"
+    local prefix = WID.u0 and "u" or "d"
+    for ch in s:gmatch("%d") do seq[#seq + 1] = prefix .. ch end
+    seq[#seq + 1] = WID.uwk and "uwk" or "wk"
     local total = 0
     for _, k in ipairs(seq) do total = total + (WID[k] or 0) end
-    local x = W - 16 - total
-    local y = 14
+    local x = L.week_x and math.floor(L.week_x - total / 2) or (W - 16 - total)
+    local y = L.week_y or 14
     for i = 1, WEEK_n do
         local k = seq[i]
         if k then
@@ -241,8 +278,10 @@ end
 
 -- 画课程卡（最多两张）
 local function draw_cards(list, now_min)
+    local first = 1
+    while #list - first + 1 > CARD_n and list[first].to <= now_min do first = first + 1 end
     for i = 1, CARD_n do
-        local c = list[i]
+        local c = list[first + i - 1]
         if c then
             local live = (now_min >= c.from and now_min < c.to)
             local file = live and c.hi or c.normal
@@ -268,15 +307,16 @@ local function render(epoch)
     local week = math.floor((days - SEM_DAYS) / 7) + 1
     local phase, phase_key = phase_of(now_min)
 
-    draw_clock(hh, mm)
-    draw_date(y, mo, d, wd, phase_key)
-    draw_week(week)
+    if D.BADGES then draw_badges(hh, mm, mo, d, wd, week) end
+    if clock_obj then draw_clock(hh, mm) end
+    if date_obj then draw_date(y, mo, d, wd, phase_key) end
+    if week_obj then draw_week(week) end
 
-    local list = courses_at(wd, week, phase)
-    if #list == 0 then
+    local list = courses_at(wd, week, phase, now_min)
+    if card_obj and #list == 0 then
         paint(card_obj[1], "empty_" .. phase .. ".png", L.card_x, L.card1_y)
         show(card_obj[2], false)
-    else
+    elseif card_obj then
         draw_cards(list, now_min)
     end
     return { y = y, m = mo, d = d, wd = wd, week = week,

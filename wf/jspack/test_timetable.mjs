@@ -1,5 +1,6 @@
 // 课表核心逻辑测试（node wf/jspack/test_timetable.mjs）
 import { createRequire } from 'module';
+import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
 const T = require('./timetable.js');
 
@@ -15,6 +16,10 @@ ok('"1,3,5" 单周', JSON.stringify(T.parseWeeks('1,3,5')) === '[1,3,5]');
 ok('"9,12,14-15" 不连续', JSON.stringify(T.parseWeeks('9,12,14-15')) === '[9,12,14,15]');
 ok('中文逗号', T.parseWeeks('1-2，5').length === 3);
 ok('空值兜底 16 周', T.parseWeeks('').length === 16);
+ok('旧备份的周次数组去重排序，保留第 99 周', T.parseWeeks([99, 1, 1]).join() === '1,99');
+for (const bad of ['0', '1-0', '100', '1-100', '1,,3', '1-3,abc', '2-3-4', true, {}, [], [[1]], [1, 100], ['1-16']]) {
+  assert.throws(() => T.parseWeeks(bad), /周次/, `应拒绝非法周次 ${bad}`);
+}
 ok('压缩 "1-3,5"', T.compactWeeks([1, 2, 3, 5]) === '1-3,5');
 ok('压缩 单周', T.compactWeeks([1, 3, 5]) === '1,3,5');
 
@@ -64,6 +69,60 @@ console.log('时段与课堂筛选');
   ok('按时间排序', ls[0].from <= ls[1].from && ls[1].from <= ls[2].from);
   ok('带出上课时间', ls[0].start === '08:00' && ls[0].end === '09:35');
   ok('带出时段', ls[2].phase === 'evening');
+}
+
+console.log('删除节次与配置校验');
+{
+  const cfg = {
+    semesterStart: '2026-09-07',
+    periods: [
+      { no: 1, start: '08:00', end: '08:45' },
+      { no: 2, start: '09:00', end: '09:45' },
+      { no: 3, start: '10:00', end: '10:45' },
+      { no: 4, start: '11:00', end: '11:45' },
+    ],
+    courses: [
+      { name: '早课', weekday: 1, periods: [1], weeks: '1-16' },
+      { name: '连堂', weekday: 1, periods: [3, 4], weeks: '2,4' },
+    ],
+  };
+  const before = JSON.stringify(cfg);
+  assert.throws(() => T.removePeriod(cfg, 3), /连堂/, '不可删除连堂课使用的末节');
+  ok('拒绝删除时不改动原配置', JSON.stringify(cfg) === before);
+  T.removePeriod(cfg, 1);
+  T.validate(cfg);
+  ok('删除空闲第 2 节后作息连续编号', cfg.periods.map(p => p.no).join() === '1,2,3');
+  ok('前面的课不动，后面的连堂课整体前移一节',
+     cfg.courses[0].periods.join() === '1' && cfg.courses[1].periods.join() === '2,3');
+  const t = T.courseTime(cfg.courses[1], cfg.periods);
+  ok('重编号不改变实际起止时间', t.start === '10:00' && t.end === '11:45', t);
+  assert.throws(() => T.removePeriod({ periods: cfg.periods.slice(0, 1), courses: [] }, 0), /至少保留/);
+  const invalid = { ...cfg.courses[1], weeks: '2,100' };
+  assert.throws(() => T.validate({ ...cfg, courses: [invalid] }), /连堂.*周次/);
+  assert.throws(() => T.validate({ ...cfg, courses: [{ ...cfg.courses[1], periods: [1, 3] }] }), /节次/);
+}
+
+console.log('两张课卡：第三节与跨时段');
+{
+  const cfg = {
+    semesterStart: '2026-09-07',
+    periods: [
+      { no: 1, start: '08:00', end: '08:45' },
+      { no: 2, start: '09:00', end: '09:45' },
+      { no: 3, start: '11:30', end: '12:30' },
+      { no: 4, start: '17:30', end: '18:30' },
+    ],
+    courses: [3, 1, 4, 2].map(no => ({ name: `课${no}`, weekday: 3, periods: [no], weeks: '9' })),
+  };
+  T.validate(cfg);
+  const lessons = T.lessonsOf(cfg, 3, 9);
+  for (const [time, expected] of [
+    ['08:44', '课1,课2'], ['08:45', '课2,课3'], ['11:30', '课2,课3'],
+    ['12:00', '课3,课4'], ['12:30', '课4'], ['18:00', '课4'], ['18:30', ''],
+  ]) {
+    const names = T.visibleLessons(lessons, T.minutes(time)).map(c => c.name).join();
+    ok(`${time} 显示 ${expected || '无课'}`, names === expected, names);
+  }
 }
 
 console.log('data.lua / main.lua 生成');

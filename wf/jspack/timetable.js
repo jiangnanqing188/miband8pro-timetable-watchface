@@ -15,18 +15,22 @@
 
   /** '1-16' / '1,3,5' / [1,2] → [1,2,...] */
   function parseWeeks(v) {
-    if (Array.isArray(v)) return v.map(Number).sort((a, b) => a - b);
+    if (Array.isArray(v)) {
+      if (!v.length || v.length > 99 || !v.every(n => Number.isInteger(n) && n >= 1 && n <= 99)) {
+        throw new Error('周次列表应由 1–99 的整数构成');
+      }
+      return [...new Set(v)].sort((a, b) => a - b);
+    }
+    if (v != null && typeof v !== 'string') throw new Error('周次应填写区间或数字列表');
+    if (v && v.length > 300) throw new Error('周次过长，请使用区间表示');
     const out = new Set();
-    String(v || '1-16').replace(/，/g, ',').split(',').forEach((part) => {
-      part = part.trim();
-      if (!part) return;
-      const m = part.match(/^(\d+)\s*[-~至]\s*(\d+)$/);
-      if (m) {
-        const a = +m[1], b = +m[2];
-        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.add(i);
-      } else if (/^\d+$/.test(part)) out.add(+part);
-    });
-    if (!out.size) for (let i = 1; i <= 16; i++) out.add(i);
+    const parts = String(v == null || v === '' ? '1-16' : v).replace(/，/g, ',').split(',');
+    for (const part of parts) {
+      const m = part.trim().match(/^(\d{1,2})(?:\s*[-~至]\s*(\d{1,2}))?$/);
+      if (!m || !+m[1] || (m[2] && !+m[2])) throw new Error('周次应在 1–99 之间，例如 1-16 或 1,3,5');
+      const a = +m[1], b = +(m[2] || m[1]);
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.add(i);
+    }
     return [...out].sort((a, b) => a - b);
   }
 
@@ -94,21 +98,48 @@
 
   /** 课程 → 上课时间/下课时间（按 periods 表） */
   function courseTime(course, periods) {
-    const list = (periods || []).slice().sort((a, b) => a.no - b.no);
-    const map = {};
-    list.forEach((p) => { map[p.no] = p; });
-    const nos = list.map((p) => p.no);
-    // 课引用了不存在的节次时，就近取一节（比如删掉了第 7 节）
-    const nearest = (n) => {
-      if (map[n]) return n;
-      if (!nos.length) return n;
-      return nos.reduce((best, x) => (Math.abs(x - n) < Math.abs(best - n) ? x : best), nos[0]);
-    };
-    const ps = [...course.periods].sort((a, b) => a - b);
-    const n0 = nearest(ps[0]), n1 = nearest(ps[ps.length - 1]);
-    const p0 = map[n0] || { start: '08:00', end: '09:35' };
-    const p1 = map[n1] || p0;
-    return { start: p0.start, end: p1.end, p0: n0, p1: n1 };
+    const p0 = Math.min(...course.periods), p1 = Math.max(...course.periods);
+    const first = periods.find(p => p.no === p0), last = periods.find(p => p.no === p1);
+    if (!first || !last) throw new Error(`「${course.name}」的节次不在作息表内`);
+    return { start: first.start, end: last.end, p0, p1 };
+  }
+
+  function removePeriod(cfg, index) {
+    if (cfg.periods.length <= 1) throw new Error('至少保留一节作息时间');
+    const no = cfg.periods[index].no;
+    const used = cfg.courses.find(c => c.periods.includes(no));
+    if (used) throw new Error(`「${used.name}」正在使用第 ${no} 节，请先修改课程节次`);
+    cfg.periods.splice(index, 1);
+    cfg.periods.forEach(p => { if (p.no > no) p.no--; });
+    for (const c of cfg.courses) c.periods = c.periods.map(n => n > no ? n - 1 : n);
+  }
+
+  function validateStart(start) {
+    const d = parseDate(start);
+    if (typeof start !== 'string' || !/^[1-9]\d{3}-\d\d-\d\d$/.test(start) ||
+        d.getMonth() + 1 !== +start.slice(5, 7) || d.getDate() !== +start.slice(8)) throw new Error('请填写正确的开学日期');
+  }
+
+  function validate(cfg) {
+    validateStart(cfg.semesterStart);
+    if (!Array.isArray(cfg.periods) || !cfg.periods.length || cfg.periods.length > 48 ||
+        !Array.isArray(cfg.courses) || cfg.courses.length > 200) throw new Error('课表格式不对，最多支持 48 节作息、200 门课程');
+    const time = t => typeof t === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
+    cfg.periods.forEach((p, i) => {
+      if (!p || p.no !== i + 1 || !time(p.start) || !time(p.end) || p.start >= p.end ||
+          (i && p.start < cfg.periods[i - 1].end)) throw new Error(`请检查第 ${i+1} 节的时间，作息须按先后排列且不能重叠`);
+    });
+    cfg.courses.forEach((c, i) => {
+      if (!c || typeof c.name !== 'string' || !c.name.trim() || c.name.length > 120 ||
+          (c.room != null && (typeof c.room !== 'string' || c.room.length > 80)) ||
+          (c.teacher != null && typeof c.teacher !== 'string') ||
+          !Number.isInteger(c.weekday) || c.weekday < 1 || c.weekday > 7 ||
+          !Array.isArray(c.periods) || !c.periods.length || c.periods.length > cfg.periods.length ||
+          !c.periods.every((n,j) => Number.isInteger(n) && n >= 1 && n <= cfg.periods.length && (!j || n === c.periods[j-1]+1))) {
+        throw new Error(`请检查第 ${i+1} 门课的名称、教室、星期和节次`);
+      }
+      try { parseWeeks(c.weeks); } catch (e) { throw new Error(`「${c.name}」${e.message}`); }
+    });
   }
 
   /** 'HH:MM' + n 分钟 */
@@ -127,7 +158,7 @@
       const weeks = parseWeeks(c.weeks);
       if (weeks.indexOf(week) < 0) return;
       const t = courseTime(c, cfg.periods);
-      out.push(Object.assign({ idx }, c, {
+      out.push(Object.assign({}, c, { idx,
         start: t.start, end: t.end, p0: t.p0, p1: t.p1,
         from: minutes(t.start), to: minutes(t.end),
         phase: phaseOf(minutes(t.start)),
@@ -135,6 +166,13 @@
     });
     out.sort((a, b) => a.from - b.from);
     return out;
+  }
+
+  // 与 main.lua 一致：跨时段的在读课程仍显示；有三节以上时滚动到当前或接下来的课。
+  function visibleLessons(lessons, now) {
+    const list = lessons.filter(c => c.phase === phaseOf(now) || (c.from <= now && now < c.to));
+    while (list.length > 2 && list[0].to <= now) list.shift();
+    return list.slice(0, 2);
   }
 
   /** 课程配色（同名的用同一个颜色） */
@@ -160,6 +198,23 @@
     lines.push(`M.SEMESTER_MONDAY = { y = ${o.monday.y}, m = ${o.monday.m}, d = ${o.monday.d} }`);
     lines.push(`M.LAYOUT = { clock_y = ${L.clockY}, date_y = ${L.dateY}, card1_y = ${L.card1Y}, ` +
                `card2_y = ${L.card2Y}, card_x = ${L.cardX}, card_w = ${L.cardW}, card_h = ${L.cardH} }`);
+    if (L.clockX != null) {
+      lines.push(`M.LAYOUT.clock_x = ${L.clockX}; M.LAYOUT.date_x = ${L.dateX}`);
+      lines.push(`M.LAYOUT.week_x = ${L.weekX}; M.LAYOUT.week_y = ${L.weekY}`);
+      lines.push(`M.LAYOUT.clock_on = ${L.clockOn}; M.LAYOUT.date_on = ${L.dateOn}`);
+      lines.push(`M.LAYOUT.week_on = ${L.weekOn}; M.LAYOUT.cards_on = ${L.cardsOn}`);
+      lines.push(`M.LAYOUT.short_date = ${L.shortDate}`);
+      lines.push(`M.LAYOUT.twelve = ${!!L.twelve}`);
+      lines.push('M.BACKGROUND = true');
+    }
+    if (o.badges?.length) {
+      lines.push('M.BADGES = {');
+      for (const b of o.badges) {
+        if (!['clock','date','week','weekday'].includes(b.source)) throw new Error('不支持的数据源');
+        lines.push(`  { source="${b.source}", x=${b.x}, y=${b.y} },`);
+      }
+      lines.push('}');
+    }
     lines.push('M.W = {');
     Object.keys(o.widths).sort().forEach((k) => {
       lines.push(`  ["${k}"] = ${Math.round(o.widths[k])},`);
@@ -169,7 +224,7 @@
     (o.courses || []).forEach((c) => {
       lines.push(`  { day=${c.weekday}, from=${c.from}, to=${c.to}, ` +
                  `normal="${c.normal}", hi="${c.hi}", weeks={${parseWeeks(c.weeks).join(',')}}, ` +
-                 `name="${String(c.name).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" },`);
+                 `name="${String(c.name).replace(/[\x00-\x1f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" },`);
     });
     lines.push('}');
     lines.push('return M');
@@ -185,7 +240,7 @@
   return {
     DAY, WEEK_CN, PALETTE,
     parseWeeks, compactWeeks, parseDate, mondayOf, weekOf, dateOfWeek,
-    minutes, phaseOf, courseTime, lessonsOf, colorMap, addMinutes,
+    minutes, phaseOf, courseTime, lessonsOf, visibleLessons, colorMap, addMinutes, validateStart, validate, removePeriod,
     buildDataLua, buildMainLua,
   };
 });

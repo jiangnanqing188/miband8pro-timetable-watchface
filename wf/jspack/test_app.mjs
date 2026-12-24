@@ -1,64 +1,35 @@
-// 端到端：在 node 里跑 App 的 renderForms + buildFace，产出真 .face 并校验结构
+// 从单文件 App 载入设计与打包逻辑，生成 .face 并校验结构、图元和内联数据
 //   node wf/jspack/test_app.mjs
 // 用 @napi-rs/canvas 提供真 canvas（和浏览器同一套 Canvas2D API）
 import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
+import assert from 'node:assert/strict';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
-const { createCanvas } = require('@napi-rs/canvas');
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const html = fs.readFileSync(path.join(root, 'out/kebiao-app.html'), 'utf8');
 
-// 取最后一个 <script>（App 逻辑）
+// 最后一个 script 是 editor.js，不执行 UI 初始化或读写本地草稿。
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-const appCode = scripts[scripts.length - 1];
 
-// ---- 极简 DOM 桩 ----
-function fakeEl() {
-  const el = {
-    textContent: '', innerHTML: '', value: '', src: '', disabled: false,
-    style: {}, dataset: {},
-    addEventListener() {}, appendChild() {}, removeChild() {}, remove() {},
-    click() {}, getContext: () => null, focus() {},
-    classList: { add() {}, remove() {}, toggle() {} },
-  };
-  return el;
-}
-const doc = {
-  querySelector: () => fakeEl(),
-  querySelectorAll: () => [],
-  createElement: (tag) => (tag === 'canvas' ? createCanvas(1, 1) : fakeEl()),
-  body: fakeEl(),
-};
-
+// 只替换创建画布这一处 DOM 调用，测试绘制和实际打包代码。
 const sandbox = {
-  document: doc,
-  window: {},
-  localStorage: { getItem() { throw new Error('no ls'); }, setItem() { throw new Error('no ls'); } },
-  performance: { now: () => Date.now() },
-  atob: (s) => Buffer.from(s, 'base64').toString('binary'),
-  TextEncoder,
-  setTimeout, clearTimeout, console,
-  URL: { createObjectURL: () => '', revokeObjectURL() {} },
-  Blob: class {},
-  FileReader: class {},
+  document: { createElement(tag) { assert.equal(tag, 'canvas'); return createCanvas(1, 1); } },
+  atob: s => Buffer.from(s, 'base64').toString('binary'), TextEncoder, console,
 };
 sandbox.self = sandbox;
 vm.createContext(sandbox);
 
-// 先把依赖注入（bundle 里前面两个 script 是 facepack / timetable）
 for (const code of scripts.slice(0, -1)) vm.runInContext(code, sandbox);
-// 再跑 App
-try {
-  vm.runInContext(appCode, sandbox);
-} catch (e) {
-  console.log('⚠️ App 初始化抛错（表单渲染相关，可忽略）:', e.message);
-}
+const { defaults, compose, buildFace, images, Badge, beijingNow } = vm.runInContext('({ defaults, compose, buildFace, images, Badge, beijingNow })', sandbox);
+// 固定在第 9 周周二 08:30（UTC+8），隐藏测试的课程正在上课。
+vm.runInContext('Date.now = () => Date.UTC(2026, 10, 3, 0, 30)', sandbox);
 
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => {
@@ -69,96 +40,87 @@ const ok = (name, cond, extra) => {
 console.log('环境');
 ok('FacePack 可用', typeof sandbox.FacePack === 'object');
 ok('Timetable 可用', typeof sandbox.Timetable === 'object');
-ok('buildFace 可调用', typeof sandbox.buildFace === 'function');
+ok('设计与打包函数可调用', [defaults, compose, buildFace].every(f => typeof f === 'function'));
+const spring = beijingNow(Date.parse('2026-03-08T02:30:00+08:00'));
+ok('浏览器所在时区切换夏令时时仍按北京时间 02:30 显示', spring.date.getDate() === 8 && spring.hour === 2 && spring.minute === 30);
 
-// 塞一份课表（含不连续周次、长课名、多节课）
-const S = sandbox.window.__app.state;
-S.semesterStart = '2026-09-07';
-S.periods = [
+// 合成课表，覆盖不连续周次、长课名和同一时段的两张卡。
+const cfg = { semesterStart: '2026-09-07', design: defaults(true) };
+cfg.periods = [
   { no: 1, start: '08:00', end: '09:35' }, { no: 2, start: '10:05', end: '11:40' },
   { no: 3, start: '14:00', end: '15:35' }, { no: 4, start: '16:05', end: '17:40' },
   { no: 5, start: '19:00', end: '20:35' },
 ];
-S.courses = [
-  { name: '数值分析', room: '东13-C-117c', weekday: 1, periods: [1], weeks: '1-17' },
-  { name: '汇编语言与微型计算机技术', room: '东16-B-201', weekday: 2, periods: [1], weeks: '1-15' },
-  { name: '机器学习', room: '东13-C-316c', weekday: 2, periods: [4], weeks: '1-13' },
-  { name: '人工智能基础上机', room: '4教110', weekday: 4, periods: [4], weeks: '9,12,14-15' },
-  { name: '不做HR也要了解的人力资源管理(慕课)', room: '东16-A-213', weekday: 6, periods: [2], weeks: '3-17' },
+cfg.courses = [
+  { name: '测试课 A', room: 'A01', weekday: 1, periods: [1], weeks: '1-17' },
+  { name: '测试课 B', room: 'B02', weekday: 2, periods: [1], weeks: '1-15' },
+  { name: '测试课 C', room: 'C03', weekday: 2, periods: [4], weeks: '1-13' },
+  { name: '间隔开课', room: 'D04', weekday: 4, periods: [4], weeks: '9,12,14-15' },
+  { name: '用于测试多行折行及省略号的超长课程名称（示例）', room: 'E05', weekday: 6, periods: [2], weeks: '3-17' },
+  { name: '测试课 F', room: 'F06', weekday: 2, periods: [2], weeks: '1-15' },
 ];
+// 避开默认中线和默认纵坐标，防止预览正确、手环仍使用硬编码位置。
+Object.assign(cfg.design.clock, { x: 129, y: 42 });
+Object.assign(cfg.design.date, { x: 163, y: 145, size: 24 });
+Object.assign(cfg.design.week, { x: 231, y: 12 });
+Object.assign(cfg.design.cards, { x: 160, y: 190 });
 
 const t0 = Date.now();
-const face = await sandbox.window.__app.buildFace();
+const face = Buffer.from(await buildFace(cfg));
 console.log(`\n生成 ${(face.length / 1024).toFixed(0)} KB，耗时 ${Date.now() - t0} ms`);
 
 ok('返回了字节', face && face.length > 100000, face && face.length);
 
 // ---- 结构校验 ----
-const u32 = (o) => (face[o] | (face[o + 1] << 8) | (face[o + 2] << 16) | (face[o + 3] << 24)) >>> 0;
-const u16 = (o) => face[o] | (face[o + 1] << 8);
-const txt = (o, n) => Buffer.from(face.buffer, face.byteOffset + o, n).toString('binary');
+const u32 = (o) => face.readUInt32LE(o);
+const u16 = (o) => face.readUInt16LE(o);
 
 ok('magic 5aa53412', face[0] === 0x5A && face[1] === 0xA5 && face[2] === 0x34 && face[3] === 0x12);
 ok('设备标志 0x800', u32(0x10) === 0x800, u32(0x10));
 ok('faceCount=1', u16(0x1C) === 1);
 ok('styleCount=0', u16(0x1E) === 0);
-ok('ID', txt(0x28, 9).replace(/\0/g, '') === '167200916', txt(0x28, 9));
-ok('名字=课表', Buffer.from(face.buffer, face.byteOffset + 0x68, 60).toString('utf8').split('\0')[0] === '课表');
+ok('ID', face.toString('ascii', 0x28, 0x28 + 9) === '167200916');
+ok('名字=课表', face.toString('utf8', 0x68, 0x68 + 60).split('\0')[0] === '课表');
 
 const jsCount = u32(0xA8 + 0x30);
 ok('JS 资源数合理（>40）', jsCount > 40, jsCount);
 
-// 定义表：检查 type 与名字前缀
-const defCount = 1 + jsCount;
-let types = {};
-let hasLua = false, hasCard = false, hasGlyph = false, badName = 0;
-for (let i = 0; i < defCount; i++) {
-  const p = 0x100 + i * 16;
-  const typ = face[p + 3];
-  types[typ] = (types[typ] || 0) + 1;
-  if (typ !== 5) continue;
-  const ofs = u32(p + 8);
-  const nameLen = face[ofs + 3];
-  const name = txt(ofs + 0x14, nameLen);
-  if (!/^lua\/[A-Za-z0-9_.]+$/.test(name)) badName++;
-  if (name === 'lua/main.lua') hasLua = true;
-  if (/^lua\/c\d+h?\.png$/.test(name)) hasCard = true;
-  if (/^lua\/t\d\.png$/.test(name)) hasGlyph = true;
-}
-ok('定义表：1 个基础元件', types[0] === 1, types);
-ok('定义表：其余全是 JS 资源', types[5] === jsCount, types);
-ok('资源名格式正确', badName === 0, badName);
-ok('包含 main.lua', hasLua);
-ok('包含课程卡', hasCard);
-ok('包含时钟图元', hasGlyph);
-
-// 资源内容自检
-{
-  const p = 0x100 + 16;
-  const ofs = u32(p + 8), len = u32(p + 12);
-  const nameLen = face[ofs + 3];
-  const rawLen = face[ofs] | (face[ofs + 1] << 8) | (face[ofs + 2] << 16);
-  ok('资源块长度自洽', len === 0x14 + nameLen + rawLen, [len, 0x14 + nameLen + rawLen]);
-  const lua = Buffer.from(face.buffer, face.byteOffset + ofs + 0x14 + nameLen, rawLen).toString('utf8');
-  ok('main.lua 含 DATA_INLINE', lua.includes('local DATA_INLINE'), lua.slice(0, 30));
-  ok('main.lua 含课程数据', lua.includes('M.COURSES'), '');
-  ok('main.lua 含开学日期', /M\.SEMESTER_MONDAY = \{ y = 2026, m = 9, d = 7 \}/.test(lua));
-  fs.writeFileSync(path.join(root, 'out/_extracted_main.lua'), lua);
-
-  // 再抽一张 PNG，确认是合法 PNG
-  for (let i = 1; i < defCount; i++) {
-    const q = 0x100 + i * 16;
-    const o2 = u32(q + 8);
-    const nl = face[o2 + 3];
-    const nm = txt(o2 + 0x14, nl);
-    if (nm.endsWith('.png')) {
-      const png = face.subarray(o2 + 0x14 + nl, o2 + u32(q + 12));
-      ok('PNG 签名正确 (' + nm + ')',
-         png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4E && png[3] === 0x47);
-      break;
-    }
+// 以实际定义表为准，逐个检查资源块（包括全部 PNG，而不只抽第一张）。
+function unpack(bytes) {
+  const count = bytes.readUInt32LE(0xA8 + 0x30), files = new Map();
+  assert.equal(bytes[0x100 + 3], 0, '首项为基础元件');
+  for (let i = 1; i <= count; i++) {
+    const p = 0x100 + i * 16;
+    assert.equal(bytes[p + 3], 5, `第 ${i} 个资源类型`);
+    const ofs = bytes.readUInt32LE(p + 8), len = bytes.readUInt32LE(p + 12);
+    const rawLen = bytes.readUIntLE(ofs, 3), start = ofs + 0x14 + bytes[ofs + 3];
+    const name = bytes.toString('latin1', ofs + 0x14, start);
+    assert.match(name, /^lua\/[A-Za-z0-9_.]+$/);
+    if (i === 1) assert.equal(name, 'lua/main.lua');
+    assert.ok(!files.has(name), `重复资源 ${name}`);
+    assert.equal(start + rawLen, ofs + len, `${name} 资源块长度`);
+    assert.ok(ofs + len <= bytes.length, `${name} 超出文件`);
+    const raw = bytes.subarray(start, start + rawLen);
+    if (name.endsWith('.png')) assert.equal(raw.toString('hex', 0, 8), '89504e470d0a1a0a', name);
+    files.set(name, raw);
   }
+  assert.ok(files.has('lua/main.lua'), '缺少主脚本');
+  const lua = files.get('lua/main.lua').toString('utf8');
+  assert.match(lua, /local DATA_INLINE/);
+  const bg = files.get('lua/bg.png');
+  assert.ok(bg, '缺少背景 PNG');
+  assert.deepEqual([bg.readUInt32BE(16), bg.readUInt32BE(20)], [336, 480], '背景尺寸');
+  assert.match(lua, /M\.BACKGROUND = true/);
+  return { files, lua };
 }
+
+const { files, lua } = unpack(face);
+ok('定义表、资源长度和 PNG 签名正确', files.size === jsCount);
+ok('包含每门课程的普通和高亮卡', cfg.courses.every((_, i) =>
+  files.has(`lua/c${i}.png`) && files.has(`lua/c${i}h.png`)));
+ok('包含三个时段的空课占位图', ['morning', 'afternoon', 'evening'].every(p => files.has(`lua/empty_${p}.png`)));
+ok('main.lua 含课程数据', lua.includes('M.COURSES') && lua.includes('weeks={9,12,14,15}'));
+ok('main.lua 含开学日期', /M\.SEMESTER_MONDAY = \{ y = 2026, m = 9, d = 7 \}/.test(lua));
 
 // 预览块
 {
@@ -173,26 +135,114 @@ ok('包含时钟图元', hasGlyph);
      [(info & 15), info >>> 4]);
 }
 
-// 日期行最宽情形：两位月 + 两位日 + 周X + 时段（不含「·」）
-{
-  const seq = ['d2','d0','d2','d6','y','d1','d2','mo','d2','d8','dd','wk','w4','p_afternoon'];
-  let wsum = 0;
-  seq.forEach((k) => { wsum += 0; });
-  // 用 App 内部的图元宽度表
-  const gw = {};
-  for (const d of '0123456789') gw['d' + d] = sandbox.window.__app.glyphPNG(d, 500, 26, '#fff', 1).width;
-  gw['y'] = sandbox.window.__app.glyphPNG('年', 500, 26, '#fff', 1).width;
-  gw['mo'] = sandbox.window.__app.glyphPNG('月', 500, 26, '#fff', 1).width;
-  gw['dd'] = sandbox.window.__app.glyphPNG('日', 500, 26, '#fff', 1).width;
-  gw['wk'] = sandbox.window.__app.glyphPNG('周', 500, 26, '#fff', 1).width;
-  gw['w4'] = sandbox.window.__app.glyphPNG('四', 500, 26, '#fff', 1).width;
-  gw['p_afternoon'] = sandbox.window.__app.glyphPNG('下午', 500, 26, '#fff', 1).width;
-  let total = 0;
-  seq.forEach((k) => { total += gw[k] || 0; });
-  ok('日期行最宽情形不溢出（≤328px）', total <= 328, total);
+const digits = prefix => [...'0123456789'].map(n => prefix + n);
+const clock = [...digits('t'), 'tc'];
+const date = [...digits('d'), 'mo', 'dd', 'sp', 'wk', ...[...'1234567'].map(n => 'w' + n)];
+const longDate = ['y', 'p_morning', 'p_afternoon', 'p_evening'];
+const week = ['di', ...digits('u'), 'uwk'];
+function checkGlyphs({ files, lua }, keys) {
+  for (const k of keys) {
+    const png = files.get(`lua/${k}.png`);
+    assert.ok(png, `缺少图元 ${k}`);
+    const width = png.readUInt32BE(16);
+    assert.ok(width > 0 && lua.includes(`["${k}"] = ${width},`), `Lua 宽度与 PNG 不符：${k}`);
+  }
+}
+checkGlyphs({ files, lua }, [...clock, ...date, ...longDate, ...week]);
+
+const { boxes } = compose(cfg);
+for (const key of ['clock', 'date', 'week', 'cards']) {
+  const b = boxes[key], item = cfg.design[key];
+  ok(`${key} 预览采用水平中心和顶部坐标`, b.x === Math.floor(item.x - b.width / 2) && b.y === item.y, b);
 }
 
-fs.writeFileSync(path.join(root, 'out/kebiao-app.face'), face);
-console.log(`\n已写出 out/kebiao-app.face（${(face.length / 1024).toFixed(0)} KB）`);
+// 最大字号，两位数月日，长日期共 15 个图元（含时段前的 sp）。
+const wide = beijingNow(Date.parse('2026-12-28T14:30:00+08:00')); // 周一
+for (const [short, size] of [[false, 24], [true, 34]]) {
+  const design = defaults(!short);
+  Object.assign(design.date, { size, x: 336 });
+  const sample = { ...cfg, design };
+  const narrow = compose(sample, beijingNow(Date.parse('2026-09-07T14:30:00+08:00')));
+  const { boxes, glyphs, layout } = compose(sample, wide);
+  const seq = short ? 'd1 d2 mo d2 d8 dd sp wk w1' : 'd2 d0 d2 d6 y d1 d2 mo d2 d8 dd wk w1 sp p_afternoon';
+  const total = seq.split(' ').reduce((sum, key) => sum + glyphs[key].width, 0);
+  const b = boxes.date;
+  ok(`${size}px ${short ? '短' : '长'}日期按最大宽度预留空间，换日不移位`, total === b.width && b.x >= 8 &&
+     b.x + total <= 328 && layout.dateX === narrow.layout.dateX, b);
+}
+
+console.log('默认表盘与隐藏课程');
+const empty = { ...cfg, courses: [], design: defaults() };
+const plainFace = Buffer.from(await buildFace(empty));
+const plain = unpack(plainFace);
+checkGlyphs(plain, [...clock, ...date]);
+ok('无课时钟和短日期可以单独生成', plainFace.toString('utf8', 0x68, 0x68 + 60).split('\0')[0] === '我的表盘' &&
+   plain.lua.includes('short_date = true') && plain.lua.includes('clock_on = true') && plain.lua.includes('date_on = true'));
+ok('默认不打包教学周、年份和时段图元', plain.lua.includes('week_on = false') &&
+   [...week, ...longDate].every(k => !plain.files.has(`lua/${k}.png`)));
+const hidden = { ...cfg, design: defaults(), courses: [{ ...cfg.courses[1], name: '隐藏测试课', room: 'ROOM-HIDDEN' }] };
+const saved = JSON.stringify(hidden.courses);
+const hiddenFace = Buffer.from(await buildFace(hidden));
+const hiddenPack = unpack(hiddenFace);
+ok('隐藏保留编辑数据，但包内无课名、教室、课卡或空课占位图', saved === JSON.stringify(hidden.courses) &&
+   !hiddenFace.includes('隐藏测试课') && !hiddenFace.includes('ROOM-HIDDEN') &&
+   hiddenPack.lua.includes('cards_on = false') && /M\.COURSES = \{\s*\}/.test(hiddenPack.lua) &&
+   ![...hiddenPack.files.keys()].some(k => /^lua\/(c\d+h?\.png|empty_)/.test(k)));
+ok('隐藏课程与空课表导出完全一致（含预览图）', hiddenFace.equals(plainFace));
+
+console.log('背景与独立教学周');
+{
+  const design = defaults();
+  design.clock.on = design.date.on = false;
+  Object.assign(design.week, { on: true, x: 90, y: 210 });
+  Object.assign(design.bg, { id: 'gradient', top: '#123456', bottom: '#123456' });
+  // 用纯色方块检查贴纸坐标，不加载外部图片。
+  const stamp = createCanvas(32, 32), pen = stamp.getContext('2d');
+  pen.fillStyle = '#ff0000'; pen.fillRect(0, 0, 32, 32);
+  images.set('stamp', stamp);
+  design.decor.push({ kind: 'image', data: 'stamp', x: 64, y: 80, size: 32 });
+  const sample = { ...empty, design };
+  const { boxes } = compose(sample, wide);
+  const packed = unpack(Buffer.from(await buildFace(sample)));
+  checkGlyphs(packed, week);
+  ok('只显示教学周，时钟与日期均无位置和资源', !boxes.clock && !boxes.date && !boxes.cards &&
+     boxes.week.y === 210 && [...clock, ...date, ...longDate].every(k => !packed.files.has(`lua/${k}.png`)));
+  ok('开关及教学周位置写入 Lua', ['clock_on = false', 'date_on = false', 'week_on = true',
+     'week_x = 90', 'week_y = 210', 'cards_on = false'].every(s => packed.lua.includes('M.LAYOUT.' + s)));
+  const ctx = createCanvas(336, 480).getContext('2d');
+  ctx.drawImage(await loadImage(packed.files.get('lua/bg.png')), 0, 0);
+  const pixel = (x, y) => Buffer.from(ctx.getImageData(x, y, 1, 1).data).toString('hex');
+  ok('导出背景含指定底色与贴纸（x 为中心，y 为顶部）', pixel(47, 80) === '123456ff' &&
+     pixel(48, 80) === 'ff0000ff' && pixel(79, 111) === 'ff0000ff' && pixel(80, 112) === '123456ff');
+}
+
+console.log('自制数据组件');
+const custom = { ...empty, design: defaults() };
+custom.design.date.on = false;
+Object.assign(custom.design.clock, { twelve: true, size: 52, y: 20 });
+custom.design.decor = ['clock','date','weekday','week'].map((source, i) => ({
+  ...Badge.create(), source, x: 168, y: 95 + i*90, text:'实时', size: 160,
+}));
+for (const b of custom.design.decor) Badge.validate(b);
+assert.throws(() => Badge.validate({ ...Badge.create(), source:'unknown' }), /参数/);
+const customPack = unpack(Buffer.from(buildFace(custom)));
+for (const n of [1,2,4]) checkGlyphs(customPack, [...digits(`b${n}_`), `b${n}_s`]);
+checkGlyphs(customPack, [...'1234567'].map(n => 'b3_' + n));
+ok('四种数据源都有独立图元，完全隐藏的日期组件不出图', !customPack.files.has('lua/d0.png') &&
+  custom.design.decor.every(c => customPack.lua.includes(`source="${c.source}"`)));
+const sunday = Date.parse('2026-11-08T23:59:00+08:00');
+const v1 = compose(custom, beijingNow(sunday)), v2 = compose(custom, beijingNow(sunday + 60000));
+ok('跨午夜只有动态图层变化，底图不包含实时读数', v1.bg.toDataURL() === v2.bg.toDataURL() &&
+   v1.preview.toDataURL() !== v2.preview.toDataURL());
+const noTerm = { ...empty, semesterStart: '', courses: [{name:'未填写完'}] };
+ok('不使用教学周或课表时，未填完的课程和日期不影响导出', Buffer.from(buildFace(noTerm)).equals(plainFace));
+
+// 两种实际打包提取的脚本供 test_lua_from_face.mjs 使用。
+if (!fail) {
+  fs.writeFileSync(path.join(root, 'out/_extracted_main.lua'), lua);
+  fs.writeFileSync(path.join(root, 'out/_extracted_custom.lua'), customPack.lua);
+  fs.writeFileSync(path.join(root, 'out/kebiao-app.face'), face);
+  console.log(`\n已写出 out/kebiao-app.face（${(face.length / 1024).toFixed(0)} KB）`);
+}
 console.log(`${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -1,5 +1,5 @@
 // Lua 表盘逻辑测试：用 fengari 真跑 main.lua（桩掉 lvgl）
-// 断言写在 Lua 里（避免跨语言传 table），node 只负责统计结果
+// 断言写在 Lua 里（避免跨语言传 table），失败时让 Node 非零退出
 // 运行：node wf/test/run_test.mjs
 import fs from 'fs';
 import path from 'path';
@@ -64,16 +64,34 @@ function dofile(name)
   if not src then error("dofile 找不到 " .. tostring(name)) end
   return assert(load(src, name))()
 end
+function RELOAD(data)
+  ALL = {}
+  DATA_INLINE = data
+  dofile("main.lua")
+end
 `;
 
-lua.lua_newtable(L);
-// 固定测试数据：不依赖用户真实课表，换课表也不会误报
-const FIXTURE_COURSES = `M.COURSES = {
+// 模拟旧版电脑端 data.lua：没有背景、开关和独立的教学周图元，不读取本机课表。
+const dataSrc = `
+local M = {}
+M.SEMESTER_MONDAY = { y = 2026, m = 9, d = 7 }
+M.LAYOUT = { clock_y = 34, date_y = 126, card1_y = 186, card2_y = 328,
+             card_x = 18, card_w = 300, card_h = 132 }
+M.W = { tc=23, y=24, mo=24, dd=24, wk=24, di=24, sp=8,
+        p_morning=46, p_afternoon=46, p_evening=46 }
+for i = 0, 9 do M.W['t' .. i] = 44; M.W['d' .. i] = 14 end
+for i = 1, 7 do M.W['w' .. i] = 24 end
+M.COURSES = {
   { day=2, from=480, to=575, normal="c0.png", hi="c0h.png", weeks={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}, name="早课" },
   { day=2, from=840, to=935, normal="c1.png", hi="c1h.png", weeks={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}, name="下午课" },
   { day=5, from=840, to=935, normal="c2.png", hi="c2h.png", weeks={9,10,11,12,13,14,15,16}, name="九周才开" },
-}`;
-const dataSrc = read('app/lua/data.lua').replace(/M\.COURSES = \{[\s\S]*?\n\}/, FIXTURE_COURSES);
+  { day=3, from=690, to=750, normal="c5.png", hi="c5h.png", weeks={9}, name="跨中午" },
+  { day=3, from=480, to=525, normal="c3.png", hi="c3h.png", weeks={9}, name="第一节" },
+  { day=3, from=540, to=585, normal="c4.png", hi="c4h.png", weeks={9}, name="第二节" },
+  { day=3, from=1050, to=1110, normal="c6.png", hi="c6h.png", weeks={9}, name="跨傍晚" },
+}
+return M`;
+lua.lua_newtable(L);
 lua.lua_pushstring(L, to_luastring(dataSrc));
 lua.lua_setfield(L, -2, to_luastring('data.lua'));
 lua.lua_pushstring(L, to_luastring(read('app/lua/main.lua')));
@@ -93,7 +111,7 @@ run('prelude', PRELUDE);
 const BUILT = process.argv.includes('--built');
 const MAIN = BUILT ? 'build/face/app/lua/main.lua' : 'app/lua/main.lua';
 console.log('被测文件:', MAIN);
-run('main.lua', read(MAIN));
+run('main.lua', BUILT ? read(MAIN) : 'dofile("main.lua")');
 
 const TEST = String.raw`
 local pass, fail = 0, 0
@@ -135,6 +153,8 @@ local am = WF.render(CST(2026, 11, 3, 8, 30))
 ok("08:30 属于上午", am.phase == "morning", am.phase)
 ok("上午 1 节课", am.n == 1, am.n)
 ok("上午画了课卡", COUNT("c0") == 1, COUNT("c0"))
+ok("旧布局不加载背景，教学周复用日期图元", COUNT("bg.png") == 0 and
+   VISIBLE():find("di.png|d9.png|wk.png", 1, true), VISIBLE())
 
 local pm = WF.render(CST(2026, 11, 3, 13, 0))
 ok("13:00 属于下午", pm.phase == "afternoon", pm.phase)
@@ -171,6 +191,22 @@ ok("第 9 周周五有课", w9fri.n > 0, w9fri.n)
 ok("第 9 周周五有 1 节课", w9fri.n == 1, w9fri.n)
 ok("第 3 周周五课更少（9-16 周才开的课还没开）", w3fri.n < w9fri.n, w3fri.n .. " vs " .. w9fri.n)
 
+-- r.n 是候选总数，实际显示的两张卡要从 LVGL 图元检查。
+local function cards(h, mi, expected)
+  WF.render(CST(2026, 11, 4, h, mi))
+  local shown = {}
+  for file in VISIBLE():gmatch("[^|]+") do
+    if file:match("^c%d+h?%.png$") or file:match("^empty_") then shown[#shown+1] = file end
+  end
+  ok(string.format("周三 %02d:%02d 课卡 %s", h, mi, expected), table.concat(shown, "|") == expected, VISIBLE())
+end
+cards(8, 44, "c3h.png|c4.png")
+cards(8, 45, "c4.png|c5.png")
+cards(11, 30, "c4.png|c5h.png")
+cards(12, 0, "c5h.png|c6.png")
+cards(12, 30, "c6.png")
+cards(18, 0, "c6h.png")
+cards(18, 30, "empty_evening.png")
 end
 
 -- 5. 极端情况不崩
@@ -179,8 +215,26 @@ ok("远期日期不崩", pcall(WF.render, CST(2030, 1, 1, 9, 0)))
 ok("午夜 00:00 不崩", pcall(WF.render, CST(2026, 11, 3, 0, 0)))
 ok("23:59 不崩", pcall(WF.render, CST(2026, 11, 3, 23, 59)))
 
+-- 6. 开关决定加载哪些图元池，切换配置后必须重新执行初始化。
+if not IS_BUILT then
+  local data = WF.D
+  data.BACKGROUND = true
+  data.W.u9, data.W.u0, data.W.uwk = 12, 12, 21
+  local l = data.LAYOUT
+  l.clock_on, l.date_on, l.week_on, l.cards_on = false, false, true, false
+  l.week_x, l.week_y = 90, 210
+  RELOAD(data)
+  WF.render(CST(2026, 11, 3, 8, 30))
+  ok("只启用教学周，有课也不画时钟、日期或课卡", VISIBLE() == "bg.png|di.png|u9.png|uwk.png", VISIBLE())
+  l.clock_on, l.date_on, l.week_on, l.short_date = true, true, false, true
+  RELOAD(data)
+  WF.render(CST(2026, 11, 3, 8, 30))
+  ok("短日期不画年份和时段，关闭教学周和课卡", VISIBLE() ==
+     "bg.png|t0.png|t8.png|tc.png|t3.png|t0.png|d1.png|d1.png|mo.png|d3.png|dd.png|sp.png|wk.png|w2.png", VISIBLE())
+end
+
 print("SUMMARY\t" .. pass .. "\t" .. fail)
+assert(fail == 0, fail .. " 项 Lua 断言失败")
 `;
 
 run('tests', `IS_BUILT = ${BUILT ? 'true' : 'false'}\n` + TEST);
-process.exit(0);

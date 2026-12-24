@@ -1,39 +1,43 @@
-# 小米手环 8 Pro · 课表表盘
+# 表盘工坊 · 小米手环 8 Pro
 
-两条实现路线，都在这个目录里：
+**选背景 → 摆组件 → 生成 `.face`**。电脑浏览器、手机浏览器和 Android App 共用一个离线编辑器。新建表盘默认显示时间和日期，**不需要先填课表**。当前仅面向小米手环 8 Pro（336 × 480），新版生成包仍需在手环上验证。
 
-| 路线 | 产物 | 状态 |
-|---|---|---|
-| **A. 相册表盘**（静态图） | `out/today*.png` | ✅ 可用，零风险 |
-| **B. Lua 表盘**（真程序） | `out/kebiao.face` | ✅ 已在小米手环 8 Pro 真机跑通 |
+## 打开新版
 
-B 更强：时间、日期、教学周都是 `os.time()` 现算，能高亮"正在上的那节课"，
-7/12/18 点自动切上午/下午/晚上。A 是保底方案，今天就能戴。
+- **已有构建文件**：用现代浏览器打开 `out/kebiao-app.html`，或将 `out/kebiao-app.apk` 传到 Android 手机安装。两端均在本地处理。不同浏览器和 App 不会自动同步，请用「保存工程 / 导入工程」换设备。
+- **从源码开始**：在仓库根目录运行 `node wf/jspack/bundle.mjs`，再直接打开生成的 `out/kebiao-app.html`。构建 HTML 只需 Node.js，不需要启动服务器。
+- **旧版本**：[Pages 网页](https://jiangnanqing188.github.io/miband8pro-timetable-watchface/) 和 [v1.0 APK](https://github.com/jiangnanqing188/miband8pro-timetable-watchface/releases/tag/v1.0) 不随这次源码修改更新。可用「导入工程」读取旧版 `课表备份.json`。
 
----
+## 设计一张表盘
 
-## 手机网页版（推荐，任何手机都能用）
+1. 在「背景」选一张内置图，导入照片取景，或自己配渐变色。也可打开「一键套用模板」，选择薄荷数字、晚风或上课日。
+2. 在「组件」开关时间、日期、教学周或课表。点选表盘上的内容即可编辑，用手指或鼠标拖动，也能用滑杆和方向键定位。
+3. 添加自己的文字、图片，或用「自制数据组件」组合标题、图标、形状与动态值。单个组件可以单独分享，完整工程可能包含照片和隐藏课程。
+4. 点「生成表盘」，在手机上用 Gadgetbridge 打开 `kebiao.face`。表盘 ID 固定为 `167200916`，安装前请备份同 ID 的旧表盘。
 
-**https://jiangnanqing188.github.io/miband8pro-timetable-watchface/**
+时间按北京时间（UTC+8）显示，手环使用 `os.time()`，唤醒和运行时每 60 秒刷新。详见 [使用与备份说明](手机App说明.md)。旧版 Python 面板、相册静态图和电脑 Lua 打包路线保留在下文。
 
-手机浏览器打开就能用：填开学日期 → 填课表 → 点一下就生成 `.face` 表盘文件，
-再用 Gadgetbridge 装上。**不装 App、不连电脑、不上传任何数据**
-（课表存在浏览器本地，打包全在浏览器里跑）。
+## 开发与验证
 
-源码在 `wf/jspack/`：`facepack.js` 是纯 JS 的 .face 打包器（与 Java 工具逐字节一致），
-`timetable.js` 是课表逻辑，`app-template.html` 是界面，`bundle.mjs` 打包成单文件。
+`wf/jspack/app-template.html` 和 `editor.js` 负责界面及本地文件，`backgrounds.js`、`badge.js`、`designer.js` 负责绘制与打包资源，`timetable.js` 处理课表和 Lua 数据，`facepack.js` 写入二进制。手环逻辑 `wf/app/lua/main.lua` 也供电脑端 `wf/make_project.py` 使用。
 
 ```bash
-node wf/jspack/bundle.mjs                       # 重新生成单文件 App
-node wf/jspack/test_timetable.mjs               # 课表逻辑 36 项
-node wf/jspack/test_pack.mjs                    # 打包器逐字节比对 8 项
-node wf/jspack/test_app.mjs                     # 端到端 27 项
-node wf/jspack/test_lua_from_face.mjs           # 把包里的 Lua 拿去真跑 9 项
+node wf/jspack/bundle.mjs
+node wf/jspack/test_timetable.mjs
+node wf/jspack/test_app.mjs              # 合成工程打包，检查资源并提取 Lua
+node wf/jspack/test_lua_from_face.mjs    # 紧接上一步，运行包内脚本
+node wf/test/run_test.mjs                # 旧电脑格式与新版显示逻辑
+node wf/jspack/test_editor.mjs           # 可选：Chrome 电脑 / 手机尺寸交互回归
+node wf/jspack/test_pack.mjs             # 可选：与已有 Java 参考包逐字节比对
 ```
+
+- 画布与 Lua 测试分别需要 `@napi-rs/canvas` 和 `fengari`（在 `wf/` 下安装测试依赖）。浏览器回归另需 `playwright` 和 Chrome，可用 `CHROME_BIN` 指定浏览器路径。都不是离线编辑器的运行依赖。
+- `test_app.mjs` 会写入 `out/kebiao-app.face` 和 `out/_extracted_*.lua`，使用的是**测试课表**。`test_pack.mjs` 需要 Python/Pillow 及同一次旧版构建的 `wf/build/face/app/lua/`、`wf/preview_morning.png`、`out/kebiao.face`。
+- Android：运行 `bash android/build.sh`，自动重新生成并内嵌 HTML。需要 JDK、`zip`、`tools-sdk/`（或 `SDK` 指定目录）下的 Android 34 平台和 build-tools（本机使用 36.1.0）。准备自己的 `android/build/debug.keystore`（别名 `kebiao`），升级须保留原密钥；构建脚本不会自动换签。按提示输入口令或由本地环境提供 `KEBIAO_KS_PASS`，不要提交签名材料。
 
 ---
 
-## 三分钟上手
+## 原有电脑课表工具
 
 ```bash
 python3 app.py        # 或双击 启动面板.sh，浏览器自动打开
@@ -53,7 +57,7 @@ adb push out/kebiao.face /sdcard/Download/                   # 推手机
 
 ---
 
-## B. Lua 表盘（推荐）
+### 电脑脚本生成 Lua 课表表盘
 
 ```bash
 ./wf/build.sh          # 素材 → 工程 → 打包 → 校验，一条命令
@@ -66,7 +70,7 @@ adb push out/kebiao.face /sdcard/Download/                   # 推手机
 3. 手环上长按表盘 → 滑到新的那张 → 点一下
 
 ```bash
-node wf/test/run_test.mjs           # 34 项逻辑测试（真 Lua VM）
+node wf/test/run_test.mjs           # 合成数据运行 Lua，模拟 LVGL 调用
 node wf/test/run_test.mjs --built   # 测打进包里的那个版本
 python3 wf/preview.py               # 合成预览图 wf/preview_*.png
 ```
@@ -76,6 +80,8 @@ python3 wf/preview.py               # 合成预览图 wf/preview_*.png
 
 ---
 
+
+## 原有相册表盘（静态图片）
 
 抬手看课表。屏幕上只有三样东西：**手环自己画的时间**、**日期**、**今天的课**。
 步数、心率、卡路里、老师、节次角标 —— 全不画。
@@ -402,15 +408,17 @@ remind.py               桌面提醒（课前 20 分钟响 60 秒）
 make_watchface.py       静态表盘出图（相册表盘路线）
 editor.html             手机浏览器里手改课表 + 出图
 wf/                     Lua 表盘：素材生成 → 打包 → 测试
+  jspack/               表盘工坊：共用编辑器、画布、打包器与测试
   gen_assets.py         把课表渲染成图元 + 数据表
   app/lua/main.lua      表盘逻辑（时间/周次/当前课，全用 os.time 现算）
   build.sh              调 Mi8WfBinTool 打包成 .face
-  test/run_test.mjs     Lua 逻辑测试（fkengari 真跑）
+  test/run_test.mjs     Lua 逻辑测试（Fengari）
+android/                表盘工坊 Android 外壳与构建脚本
 tests/                  自检脚本（./tests/run_all.sh）
 re/                     调研记录：表盘格式、课简插件 API、手环协议
 ```
 
-## 依赖
+## 原有电脑课表工具的依赖
 
 - Python 3.9+，`Pillow`
 - Java（打包用）：[Mi8WfBinTool](https://github.com/zhy8388608/Mi8WfBinTool) —— 需自行下载到 `re/`，并改两处（详见 [re/REPORT.md](re/REPORT.md)）：

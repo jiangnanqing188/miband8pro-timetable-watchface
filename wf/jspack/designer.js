@@ -1,0 +1,269 @@
+// 预览和打包共享排版：坐标使用手环像素，x 是水平中心，y 是顶部。
+const W = 336, H = 480, MAX_DECOR = 6;
+const FONT = 'Arial,"Noto Sans SC","PingFang SC","Noto Sans CJK SC","WenQuanYi Micro Hei",sans-serif';
+const INK = '#F4F6FA', INK2 = '#BAC4D4', INK3 = '#9CA9BF';
+const CARD = '#101317', CARD_HI = '#1B2028', EDGE = '#303744';
+const LAYOUT = { cardW: 300, cardH: 132 };
+const EMPTY = { morning: '上午没课', afternoon: '下午没课', evening: '晚上没课' };
+const clamp = (n, min, max) => Math.max(min, Math.min(max, Math.round(n)));
+const pad = n => String(n).padStart(2, '0');
+const images = new Map();
+function beijingNow(epoch = Date.now()) {
+  // 本地 Date 只用于日历运算。时分直接用 UTC+8 字段，避免浏览器所在时区的夏令时跳过 02:xx。
+  const d = new Date(epoch + 8 * 3600000);
+  return { date: new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12),
+    hour: d.getUTCHours(), minute: d.getUTCMinutes() };
+}
+function defaults(legacy = false) {
+  return {
+    bg: { id: legacy ? 'black' : 'dusk', top: '#24346e', bottom: '#bc628d', dim: 0,
+          photo: '', zoom: 100, panX: 50, panY: 50 },
+    clock: { on: true, x: 168, y: 46, size: legacy ? 76 : 90, color: '#ffffff', face: 'bold', twelve: false },
+    date: { on: true, x: 168, y: legacy ? 128 : 141, size: 22, color: '#ffffff', short: !legacy },
+    week: { on: legacy, x: 168, y: 16, size: 20, color: '#ffffff' }, cards: { on: legacy, x: 168, y: 186 },
+    decor: [],
+  };
+}
+function canvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  return c;
+}
+function ctxOf(c) { return c.getContext('2d'); }
+function canvasToBytes(c) {
+  const bin = atob(c.toDataURL('image/png').split(',')[1]);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// 每组图元共用基线和固定字格，避免数字每分钟跳位、冒号顶到上边。
+let lastStyle, lastGlyphs;
+function glyphsFor({clock, date, week}, badges) {
+  const key = [clock.on, clock.size, clock.color, clock.face, date.on, date.size, date.color, date.short, week.on, week.size, week.color,
+    ...badges.map(b => [b.source, b.size, b.color])].join('|');
+  if (key === lastStyle) return lastGlyphs;
+  const glyphs = {};
+  function add(k, ch, em, style, weight = 500) {
+    const c = canvas(Math.ceil(style.size * em), Math.ceil(style.size * 1.2)), x = ctxOf(c);
+    const font = style.face === 'serif' ? 'Georgia, serif' : FONT;
+    x.font = `${weight} ${style.size}px ${font}`;
+    x.fillStyle = style.color; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(ch, c.width / 2, c.height / 2 + 1, c.width);
+    glyphs[k] = c;
+  }
+  if (clock.on) {
+    const weight = clock.face === 'light' ? 400 : 700;
+    for (const d of '0123456789') add('t' + d, d, .57, clock, weight);
+    add('tc', ':', .31, clock, weight);
+  }
+  if (date.on) {
+    for (const d of '0123456789') add('d' + d, d, .6, date);
+    add('wk', '周', 1.05, date);
+  }
+  if (week.on) {
+    add('di', '第', 1.05, week); add('uwk', '周', 1.05, week);
+    for (const n of '0123456789') add('u' + n, n, .6, week);
+  }
+  if (date.on) {
+    add('mo', '月', 1.05, date); add('dd', '日', 1.05, date);
+    glyphs.sp = canvas(8, 2);
+    [...Timetable.WEEK_CN].forEach((w, i) => add('w' + (i + 1), w, 1.05, date));
+    if (!date.short) {
+      add('y', '年', 1.05, date);
+      for (const [k, label] of Object.entries(EMPTY)) add('p_' + k, label.slice(0, 2), 2.05, date);
+    }
+  }
+  badges.forEach((b, i) => {
+    const prefix = `b${i+1}_`;
+    if (b.source === 'weekday') {
+      [...Timetable.WEEK_CN].forEach((w, index) => add(prefix + (index+1), '周' + w, 2.1, b, 600));
+    } else {
+      for (const n of '0123456789') add(prefix + n, n, .56, b, 700);
+      add(prefix + 's', { clock: ':', date: '/', week: '–' }[b.source], .34, b, 700);
+    }
+  });
+  lastStyle = key; lastGlyphs = glyphs;
+  return glyphs;
+}
+function roundRect(x, px, py, w, h, r, fill, stroke) {
+  x.beginPath();
+  x.roundRect ? x.roundRect(px, py, w, h, r) : x.rect(px, py, w, h);
+  if (fill) { x.fillStyle = fill; x.fill(); }
+  if (stroke) { x.strokeStyle = stroke; x.lineWidth = 1; x.stroke(); }
+}
+/** 课名按宽度折行：先 34px 一行，不行 29/26 两行，再不行 22 三行 */
+function wrapName(x, name, maxw) {
+  for (const [size, maxLines] of [[34, 1], [29, 2], [26, 2], [22, 3]]) {
+    x.font = `700 ${size}px ${FONT}`;
+    if (x.measureText(name).width <= maxw) return { lines: [name], size };
+    const lines = [];
+    let cur = '';
+    for (const ch of name) {
+      if (x.measureText(cur + ch).width <= maxw) cur += ch;
+      else { if (cur) lines.push(cur); cur = ch; }
+    }
+    if (cur) lines.push(cur);
+    if (lines.length <= maxLines) return { lines, size };
+  }
+  x.font = `700 22px ${FONT}`;
+  const lines = []; let cur = '';
+  for (const ch of name) {
+    if (x.measureText(cur + ch).width <= maxw) cur += ch;
+    else { lines.push(cur); cur = ch; }
+    if (lines.length === 2) break;
+  }
+  let rest = name.slice(lines.join('').length);
+  while (rest && x.measureText(rest + '…').width > maxw) rest = rest.slice(0, -1);
+  lines.push(rest + '…');
+  return { lines, size: 22 };
+}
+/** 课程卡 300×132 */
+function cardCanvas(course, color, highlight) {
+  const c = canvas(LAYOUT.cardW, LAYOUT.cardH), x = ctxOf(c);
+  x.fillStyle = color;
+  roundRect(x, 0, 0, LAYOUT.cardW, LAYOUT.cardH, 13, color);
+  roundRect(x, 4, 0, LAYOUT.cardW - 4, LAYOUT.cardH, 9, highlight ? CARD_HI : CARD,
+            highlight ? color : EDGE);
+  const tx = 100, maxw = LAYOUT.cardW - tx - 18;
+  const { lines, size } = wrapName(x, course.name, maxw);
+  const lh = size + 4, nameH = lines.length * lh;
+  const room = course.room || '';
+  const roomH = room ? 22 : 0;
+  const top = (LAYOUT.cardH - (nameH + roomH)) / 2 - 2;
+  x.font = `700 26px ${FONT}`; x.fillStyle = INK;
+  x.fillText(course.start, 13, top + 20);
+  x.font = `400 16px ${FONT}`; x.fillStyle = INK3;
+  x.fillText(course.end, 13, top + 56);
+  x.font = `700 ${size}px ${FONT}`; x.fillStyle = INK;
+  lines.forEach((ln, i) => x.fillText(ln, tx, top + size * 0.75 + i * lh));
+  if (room) { x.font = `400 18px ${FONT}`; x.fillStyle = INK2; x.fillText(room, tx, top + nameH + 18, maxw); }
+  if (highlight) { x.beginPath(); x.arc(LAYOUT.cardW - 20, 20, 5, 0, 7); x.fillStyle = color; x.fill(); }
+  return c;
+}
+function emptyCanvas(label) {
+  const c = canvas(LAYOUT.cardW, 120), x = ctxOf(c);
+  roundRect(x, 0, 0, LAYOUT.cardW, 120, 13, CARD);
+  x.textAlign = 'center'; x.fillStyle = INK2; x.font = `700 27px ${FONT}`;
+  x.fillText(label, LAYOUT.cardW / 2, 58);
+  x.fillStyle = INK3; x.font = `400 16px ${FONT}`;
+  x.fillText('好好休息', LAYOUT.cardW / 2, 92);
+  return c;
+}
+
+function decoration(layer) {
+  if (layer.kind === 'image') {
+    const img = images.get(layer.data), ratio = layer.size / Math.max(img.width, img.height);
+    const c = canvas(img.width * ratio, img.height * ratio);
+    ctxOf(c).drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  }
+  const font = `600 ${layer.size}px ${FONT}`;
+  const probe = ctxOf(canvas(1, 1)); probe.font = font;
+  const c = canvas(clamp(probe.measureText(layer.text).width + 6, 12, W - 16), layer.size * 1.4);
+  const x = ctxOf(c); x.font = font; x.fillStyle = layer.color;
+  x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.fillText(layer.text, c.width / 2, c.height / 2, c.width - 4);
+  return c;
+}
+
+function compose(cfg, { date: now, hour, minute } = beijingNow()) {
+  const d = cfg.design, boxes = {}, badges = [];
+  const bg = background(d.bg, images), back = ctxOf(bg);
+  // 用最宽日期、两位周次和两张课卡限制拖动范围，换天后仍在屏内。
+  function place(key, item, width, height, maxWidth = width, maxHeight = height) {
+    const minX = 8 + Math.ceil(maxWidth / 2), maxX = W - 8 - Math.ceil(maxWidth / 2);
+    const minY = 12, maxY = H - 12 - maxHeight;
+    item.x = clamp(item.x, minX, maxX); item.y = clamp(item.y, minY, maxY);
+    const box = { x: Math.floor(item.x - width / 2), y: item.y, width, height, minX, maxX, minY, maxY };
+    boxes[key] = box;
+    return box;
+  }
+  d.decor.forEach((item, i) => {
+    const art = item.kind === 'badge' ? Badge.art(item) : { canvas: decoration(item) };
+    const img = art.canvas, b = place('custom' + i, item, img.width, img.height);
+    back.drawImage(img, b.x, b.y);
+    if (art.value) badges.push({ source: item.source, color: item.color, size: art.value.size,
+      x: b.x + art.value.x, y: b.y + art.value.y });
+  });
+  const glyphs = glyphsFor(d, badges);
+  const preview = canvas(W, H), x = ctxOf(preview);
+  x.drawImage(bg, 0, 0);
+  const day = (now.getDay() + 6) % 7 + 1, week = Timetable.weekOf(cfg.semesterStart, now);
+  const min = hour * 60 + minute, phase = Timetable.phaseOf(min);
+  const digits = (n, prefix = 'd') => [...String(n)].map(ch => prefix + ch);
+  // 自制组件的底图与实时值分离：预览在同一位置叠加与 Lua 完全相同的一组字图。
+  badges.forEach((b, i) => {
+    const value = { clock: `${pad(hour)}s${pad(minute)}`,
+      date: `${pad(now.getMonth()+1)}s${pad(now.getDate())}`, weekday: String(day),
+      week: week >= 1 && week <= 99 ? String(week) : 'ss' }[b.source];
+    const chars = [...value].map(ch => glyphs[`b${i+1}_${ch}`]);
+    let left = Math.floor(b.x - chars.reduce((sum, c) => sum + c.width, 0)/2);
+    for (const ch of chars) { x.drawImage(ch, left, b.y); left += ch.width; }
+  });
+  function row(key, seq, missingDigits = 0) {
+    const width = seq.reduce((sum, k) => sum + glyphs[k].width, 0);
+    const b = place(key, d[key], width, glyphs[seq[0]].height, width + (missingDigits ? missingDigits * glyphs[key === 'week' ? 'u0' : 'd0'].width : 0));
+    let left = b.x;
+    for (const k of seq) { x.drawImage(glyphs[k], left, b.y); left += glyphs[k].width; }
+  }
+  const shownHour = d.clock.twelve ? hour%12 || 12 : hour;
+  if (d.clock.on) row('clock', [...`${pad(shownHour)}:${pad(minute)}`].map(ch => ch === ':' ? 'tc' : 't' + ch));
+  if (d.date.on) {
+    const mo = digits(now.getMonth() + 1), dayNum = digits(now.getDate());
+    const seq = d.date.short ? [] : [...digits(now.getFullYear()), 'y'];
+    seq.push(...mo, 'mo', ...dayNum, 'dd');
+    if (d.date.short) seq.push('sp');
+    seq.push('wk', 'w' + day);
+    if (!d.date.short) seq.push('sp', 'p_' + phase);
+    row('date', seq, 4 - mo.length - dayNum.length);
+  }
+  if (d.week.on && week >= 1 && week <= 99) row('week', ['di', ...digits(week, 'u'), 'uwk'], week < 10 ? 1 : 0);
+  const colors = d.cards.on ? Timetable.colorMap(cfg.courses) : {};
+  if (d.cards.on) {
+    const list = Timetable.visibleLessons(Timetable.lessonsOf(cfg, day, week), min);
+    const b = place('cards', d.cards, LAYOUT.cardW, list.length === 2 ? 274 : 132, LAYOUT.cardW, 274);
+    if (!list.length) x.drawImage(emptyCanvas(EMPTY[phase]), b.x, b.y);
+    list.forEach((c, i) => x.drawImage(cardCanvas(c, colors[c.idx], c.from <= min && min < c.to), b.x, b.y + i * 142));
+  }
+  const layout = { ...LAYOUT, clockX: d.clock.x, clockY: d.clock.y, clockOn: d.clock.on, twelve: d.clock.twelve,
+    dateX: d.date.x, dateY: d.date.y, dateOn: d.date.on, shortDate: d.date.short,
+    weekX: d.week.x, weekY: d.week.y, weekOn: d.week.on, cardsOn: d.cards.on,
+    cardX: d.cards.x - LAYOUT.cardW / 2, card1Y: d.cards.y, card2Y: d.cards.y + 142 };
+  return { preview, bg, boxes, layout, glyphs, colors, badges };
+}
+
+function validateActive(cfg) {
+  const { cards, week, decor } = cfg.design;
+  if (cards.on) Timetable.validate(cfg);
+  else if (week.on || decor.some(o => o.source === 'week')) Timetable.validateStart(cfg.semesterStart);
+}
+
+function buildFace(cfg) {
+  validateActive(cfg);
+  const { preview, bg, layout, glyphs, colors, badges } = compose(cfg);
+  const widths = {}, resources = [];
+  function addPNG(name, img) { resources.push({ name: `lua/${name}.png`, bytes: canvasToBytes(img) }); }
+  addPNG('bg', bg);
+  for (const [k, g] of Object.entries(glyphs)) { widths[k] = g.width; addPNG(k, g); }
+  const courses = [];
+  if (layout.cardsOn) {
+    cfg.courses.forEach((c, i) => {
+      const t = Timetable.courseTime(c, cfg.periods);
+      const item = { ...c, start: t.start, end: t.end };
+      addPNG('c' + i, cardCanvas(item, colors[i], false));
+      addPNG('c' + i + 'h', cardCanvas(item, colors[i], true));
+      courses.push({ weekday: c.weekday, from: Timetable.minutes(t.start), to: Timetable.minutes(t.end),
+        normal: `c${i}.png`, hi: `c${i}h.png`, weeks: c.weeks, name: c.name });
+    });
+    for (const [phase, label] of Object.entries(EMPTY)) addPNG('empty_' + phase, emptyCanvas(label));
+  }
+  // 无课表/周次的分享包不应暴露学期起始时间，也不依赖隐藏组件的草稿。
+  const usesTerm = layout.cardsOn || layout.weekOn || badges.some(b => b.source === 'week');
+  const mon = usesTerm ? Timetable.mondayOf(Timetable.parseDate(cfg.semesterStart)) : new Date(1970, 0, 5);
+  const data = Timetable.buildDataLua({ monday: { y: mon.getFullYear(), m: mon.getMonth()+1, d: mon.getDate() },
+    layout, widths, courses, badges });
+  resources.unshift({ name: 'lua/main.lua', bytes: new TextEncoder().encode(Timetable.buildMainLua(data, LUA_LOGIC)) });
+  return FacePack.pack({ id: '167200916', name: layout.cardsOn ? '课表' : '我的表盘', resources,
+    preview: { rgba: ctxOf(preview).getImageData(0, 0, W, H).data, width: W, height: H } });
+}

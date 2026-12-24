@@ -1,60 +1,74 @@
 #!/usr/bin/env bash
-# 手工打 APK（不依赖 gradle）
+# 手工打 APK（不依赖 gradle）。签名口令由 apksigner 提示输入，非交互构建用 KEBIAO_KS_PASS。
 set -euo pipefail
 cd "$(dirname "$0")"
+shopt -s globstar nullglob
+
+# 旧版的签名密钥就在 build/，不能清空该目录或在密钥丢失时静默换签。
+KEYSTORE=build/debug.keystore
+if [[ ! -s "$KEYSTORE" || ! -r "$KEYSTORE" ]]; then
+  echo "请先恢复原签名密钥 android/$KEYSTORE，未生成新密钥。" >&2
+  exit 1
+fi
 
 SDK="${SDK:-$(cd .. && pwd)/tools-sdk}"
-# 自动挑最新 build-tools：34 的 d8(R8 8.2) 遇到 JDK 21+ 编译出的匿名类/lambda
-# 会内部 NPE 崩溃，36.1 起已修复
-BT_DIR=$(ls -d "$SDK"/build-tools/*/ 2>/dev/null | sort -V | tail -1)
-BT="${BT_DIR%/}"
-if [ -z "$BT" ]; then echo "没找到 build-tools，先跑：sdkmanager \"build-tools;36.1.0\""; exit 1; fi
-BT_VER=$(basename "$BT")
-case "$BT_VER" in
-  3[0-5].*) echo "⚠ 用的是 build-tools $BT_VER；它的 d8 处理匿名类会崩，建议装 36.1.0+";;
-esac
+# 自动挑最新 build-tools：旧版 d8 处理新 JDK 编译的匿名类会崩，36.1 起已修复。
+BT=$(printf '%s\n' "$SDK"/build-tools/*/ | sort -V | tail -n 1)
+BT=${BT%/}
 JAR="$SDK/platforms/android-34/android.jar"
-JAVA_HOME="${JAVA_HOME:-/snap/pycharm-community/672/jbr}"
-JAVAC="$JAVA_HOME/bin/javac"
-KEYTOOL="$JAVA_HOME/bin/keytool"
+[[ -x "$BT/aapt2" ]] || { echo '没找到 build-tools，建议安装 36.1.0+' >&2; exit 1; }
+[[ -f "$JAR" ]] || { echo "找不到 $JAR" >&2; exit 1; }
+if [[ -n ${JAVA_HOME:-} ]]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+elif ! command -v javac >/dev/null; then
+  export PATH="/snap/pycharm-community/current/jbr/bin:$PATH"
+fi
 
-[ -x "$BT/aapt2" ] || { echo "找不到 $BT/aapt2"; exit 1; }
-[ -f "$JAR" ] || { echo "找不到 $JAR"; exit 1; }
+echo "① 从源码生成离线编辑器"
+node ../wf/jspack/bundle.mjs
+[[ -s ../out/kebiao-app.html ]] || { echo '缺少离线编辑器' >&2; exit 1; }
 
-rm -rf build && mkdir -p build/classes build/dex
+# 只打包本次生成的单文件，忽略旧 assets/ 和旧 class、dex。
+work=$(mktemp -d build/apk.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work"/{assets,classes,dex}
+cp ../out/kebiao-app.html "$work/assets/index.html"
 
-echo "① 编译资源"
-"$BT/aapt2" compile --dir res -o build/res.zip
-
-echo "② 链接资源/清单/assets"
-"$BT/aapt2" link -o build/base.apk -I "$JAR" \
-  --manifest AndroidManifest.xml build/res.zip \
-  -A assets --auto-add-overlay
+echo "② 编译并链接资源、清单和 assets"
+"$BT/aapt2" compile --dir res -o "$work/res.zip"
+"$BT/aapt2" link -o "$work/base.apk" -I "$JAR" \
+  --manifest AndroidManifest.xml "$work/res.zip" -A "$work/assets" --auto-add-overlay
 
 echo "③ 编译 Java"
-"$JAVAC" --release 8 -cp "$JAR" -nowarn \
-  -d build/classes $(find src -name '*.java') 2>&1 | grep -v "bootstrap class path" || true
-ls build/classes/com/kebiao/watchface/*.class >/dev/null
+javac --release 8 -encoding UTF-8 -cp "$JAR" -d "$work/classes" src/**/*.java
 
-echo "④ dex（build-tools $BT_VER）"
-"$BT/d8" --lib "$JAR" --min-api 24 --output build/dex \
-  $(find build/classes -name '*.class')
+echo "④ dex（build-tools ${BT##*/}）"
+"$BT/d8" --lib "$JAR" --min-api 24 --output "$work/dex" "$work"/classes/**/*.class
 
-echo "⑤ 打包"
-cp build/base.apk build/app-unsigned.apk
-(cd build/dex && zip -q -X ../app-unsigned.apk classes.dex)
+echo "⑤ 打包、对齐"
+zip -q -X -j "$work/base.apk" "$work"/dex/classes*.dex
+"$BT/zipalign" -f 4 "$work/base.apk" "$work/aligned.apk"
 
-echo "⑥ zipalign + 签名"
-"$BT/zipalign" -f 4 build/app-unsigned.apk build/app-aligned.apk
-if [ ! -f build/debug.keystore ]; then
-  "$KEYTOOL" -genkeypair -keystore build/debug.keystore -alias kebiao \
-    -storepass kebiao123 -keypass kebiao123 -keyalg RSA -keysize 2048 \
-    -validity 10000 -dname "CN=Kebiao Watchface, O=Self, C=CN" >/dev/null 2>&1
+echo "⑥ 签名、验签"
+password=()
+if [[ -n ${KEBIAO_KS_PASS:-} ]]; then
+  password=(--ks-pass env:KEBIAO_KS_PASS --key-pass env:KEBIAO_KS_PASS)
 fi
-mkdir -p ../out
-"$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:kebiao123 \
-  --key-pass pass:kebiao123 --out ../out/kebiao-app.apk build/app-aligned.apk
-"$BT/apksigner" verify --print-certs ../out/kebiao-app.apk | head -3
+apk=kebiao-app.apk
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias kebiao "${password[@]}" \
+  --out "$work/$apk" "$work/aligned.apk"
 
-echo
-echo "✓ $(cd .. && pwd)/out/kebiao-app.apk  $(( $(stat -c%s ../out/kebiao-app.apk) / 1024 )) KB"
+# 验签失败或与原 APK 不同签名时，保留原 APK。
+cert_digest() {
+  "$BT/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+}
+digest=$(cert_digest "$work/$apk")
+[[ -n "$digest" ]] || { echo '无法读取签名证书' >&2; exit 1; }
+if [[ -f ../out/$apk ]]; then
+  previous=$(cert_digest "../out/$apk")
+  [[ "$digest" == "$previous" ]] || { echo '签名与原 APK 不同，已停止替换。' >&2; exit 1; }
+fi
+echo "签名证书 SHA-256: $digest"
+mv "$work/$apk" ../out/
+if [[ -f "$work/$apk.idsig" ]]; then mv "$work/$apk.idsig" ../out/; fi
+echo "✓ $(cd .. && pwd)/out/$apk  $(( $(stat -c%s "../out/$apk") / 1024 )) KB"

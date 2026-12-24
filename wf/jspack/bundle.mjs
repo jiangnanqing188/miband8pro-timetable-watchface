@@ -1,7 +1,8 @@
-// 把 facepack.js / timetable.js / main.lua 内联进 app-template.html，
+// 把编辑器、打包器和手环脚本内联进 app-template.html，
 // 产出单文件 out/kebiao-app.html（离线可用，直接发到手机就能开）
 //   node wf/jspack/bundle.mjs
 import fs from 'fs';
+import { createHash } from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -11,23 +12,20 @@ const root = path.resolve(wf, '..');
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 
-const facepack = read(path.join(here, 'facepack.js'));
-const timetable = read(path.join(here, 'timetable.js'));
-const logic = read(path.join(wf, 'app/lua/main.lua'));
-
-// main.lua 里的数据加载段要去掉（数据由 App 内联成 DATA_INLINE）
-const logicNoLoader = logic.replace(
-  /-- 数据（素材生成器产出）[\s\S]*?if type\(D\) ~= "table" then D = \{[\s\S]*?\nend\n/,
-  '-- 数据由 App 内联为 DATA_INLINE\n'
-);
-if (logicNoLoader === logic) {
-  console.warn('⚠️ 没能从 main.lua 里摘掉数据加载段，检查正则');
-}
-
 let html = read(path.join(here, 'app-template.html'));
-html = html.replace('/*__FACEPACK__*/', () => facepack);
-html = html.replace('/*__TIMETABLE__*/', () => timetable);
-html = html.replace('__LUA_LOGIC__', () => JSON.stringify(logicNoLoader));
+for (const name of ['facepack', 'timetable', 'backgrounds', 'badge', 'designer', 'editor']) {
+  const marker = `/*__${name.toUpperCase()}__*/`;
+  if (!html.includes(marker)) throw new Error(`模板缺少 ${marker}`);
+  html = html.replace(marker, () => read(path.join(here, name + '.js')));
+}
+// 与电脑端相同，main.lua 优先读 DATA_INLINE，不用正则裁剪源码。
+const logic = read(path.join(wf, 'app/lua/main.lua'));
+html = html.replace('__LUA_LOGIC__', () => JSON.stringify(logic));
+
+// 离线 HTML 和 Android WebView 只允许本次构建的内联脚本。
+const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) =>
+  "'sha256-" + createHash('sha256').update(code.replace(/\r\n?/g, '\n')).digest('base64') + "'");
+html = html.replace('__INLINE_SCRIPTS__', hashes.join(' '));
 
 const out = path.join(root, 'out', 'kebiao-app.html');
 fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -35,5 +33,4 @@ fs.writeFileSync(out, html);
 
 const kb = (n) => (n / 1024).toFixed(0) + ' KB';
 console.log(`✓ ${path.relative(root, out)}  ${kb(Buffer.byteLength(html))}`);
-console.log(`   facepack.js ${kb(facepack.length)} · timetable.js ${kb(timetable.length)} · main.lua ${kb(logic.length)}`);
 console.log(`   单文件、无外部依赖，手机浏览器直接打开即可`);
