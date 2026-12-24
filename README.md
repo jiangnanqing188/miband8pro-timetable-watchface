@@ -429,7 +429,7 @@ re/                     调研记录：表盘格式、课简插件 API、手环�
 
 ## License
 
-MIT
+本项目自有部分采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，属于源码可用许可，并非 OSI 认可的开源许可。此前按 MIT 发布的版本仍适用原许可；第三方代码、文档与依赖保留其自身许可。参见 [第三方许可声明](re/THIRD_PARTY_NOTICES.md)。
 
 
 ---
