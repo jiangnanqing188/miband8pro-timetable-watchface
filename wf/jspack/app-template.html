@@ -89,11 +89,20 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 .effect canvas{display:block;width:100%;height:68px;object-fit:contain;background:linear-gradient(145deg,#101632,#343967)}.effect span{padding:7px 0}
 .effect[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:1px;color:var(--blue);background:var(--tint)}.effect[aria-pressed=true] span:before{content:'✓ ';font-weight:700}
 #loadMotion{width:100%;color:var(--blue)}#motionInfo{margin:8px 0 0}#motionSettings{margin:13px 0 9px}#motionSettings .field{margin-top:0}
-#frameStrip{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:8px}#frameStrip button{min-height:0;height:36px;padding:0;overflow:hidden;border-radius:6px;background:#202b43}
-#frameStrip canvas{display:block;width:100%;height:100%;object-fit:contain}#frameStrip [aria-current]{outline:2px solid var(--blue);outline-offset:1px}
+.frameStrip{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:8px}.frameStrip button{min-height:0;height:36px;padding:0;overflow:hidden;border-radius:6px;background:#202b43}
+#wallEdit .frameStrip{grid-template-columns:repeat(6,minmax(0,1fr))}#wallEdit .frameStrip button{height:50px}.frameStrip canvas{display:block;width:100%;height:100%;object-fit:contain}.frameStrip [aria-current]{outline:2px solid var(--blue);outline-offset:1px}
 #playMotion{width:auto;padding:0 10px;gap:4px;color:var(--blue);font-size:inherit}#playMotion svg{width:16px;height:16px}#playMotion:not([hidden])~span{display:none}
 .motionNote{padding:10px 12px;background:var(--soft);border-radius:10px;color:#505d74;font-size:.81rem;margin-top:12px}
 @media(max-width:800px){.effect canvas{height:52px}#addMotion small{font-size:.75rem}#motionSettings select{font-size:.9rem}}
+.wallTabs{display:flex;gap:4px;background:var(--soft);padding:4px;border-radius:12px}.wallTabs button{min-height:36px;padding-inline:14px;background:none;color:var(--muted);border-color:transparent;font-size:.88rem}
+.wallTabs [aria-pressed=true]{background:var(--surface,#fff);border-color:var(--line);color:var(--blue);box-shadow:0 1px 3px #1922370e;font-weight:600}
+#wallTiles .tile{aspect-ratio:.82}#uploadWall{display:flex;flex-direction:column;white-space:normal;padding:6px;border:1px dashed #9cb2ee;border-radius:12px;background:var(--tint);color:var(--blue)}#uploadWall svg{width:25px;height:25px}
+#wallSettings{margin:14px 0 4px}#wallSettings .field{margin:0}#wallSettings select,.poseLine select{font-size:.9rem}#wallMotionActions button{font-size:.84rem;padding:0;color:var(--blue)}#wallMotionActions .danger{margin-left:auto;color:var(--red)}
+#motionUploads{margin-top:10px}#motionUploads button,#animateImage{color:var(--blue);min-height:40px}#animateImage{width:100%;margin:5px 0 12px}
+.poseLine{display:flex;align-items:center;gap:12px;margin-top:12px}.poseLine .choice{flex:none}.poseLine select{flex:1;width:0;font-size:.91rem}
+.frameTools{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:10px}.frameTools button{min-height:36px;font-size:.84rem;padding:0}.frameTools button[aria-disabled=true]{cursor:default;opacity:.45}.frameTools .danger{color:var(--red)}
+#splitPose{color:var(--blue);font-size:.84rem;min-height:34px;padding:0}.frameEdit .line{margin:10px 0 0;font-size:.8rem;color:var(--muted)}.frameEdit .frameNumber{color:var(--blue);font-variant-numeric:tabular-nums}
+@media(max-width:480px){.wallTabs button{padding-inline:9px;font-size:.82rem}.wallTabs{gap:0}#bgName,#wallMotionActions button,#uploadWall{font-size:.77rem}#motionUploads button{font-size:.78rem;gap:3px}.poseLine{gap:8px}.poseLine label{font-size:.82rem}.frameTools{gap:4px}}
 </style>
 </head>
 <body>
@@ -149,7 +158,11 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
       </nav>
       <p id="warning" role="alert" hidden></p>
       <section id="wall" class="pane">
-        <div class="line"><h2>精选背景</h2><span class="muted" id="bgName"></span></div>
+        <div class="line"><h2 class="sr">精选背景</h2><div class="wallTabs">
+          <button id="browseStill" aria-pressed="true" aria-controls="stillChoices">静态背景</button>
+          <button id="browseMoving" aria-pressed="false" aria-controls="movingChoices">动态背景</button>
+        </div><span class="muted" id="bgName"></span></div>
+        <div id="stillChoices">
         <div id="presets" class="grid"></div>
         <div class="pair">
           <button id="uploadBg"><svg aria-hidden="true"><use href="#upload"/></svg>导入照片</button>
@@ -161,8 +174,23 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         <div id="paint" class="pair" hidden>
           <label class="choice"><input id="top" type="color">顶部颜色</label><label class="choice"><input id="bottom" type="color">底部颜色</label>
         </div>
+        </div>
+        <div id="movingChoices" hidden>
+          <div id="wallTiles" class="grid"><button id="uploadWall" aria-describedby="wallHelp"><svg aria-hidden="true"><use href="#upload"/></svg>导入动图</button></div>
+          <p class="muted" id="wallHelp">可导入 GIF、动态 WebP 或 2–6 张同尺寸图片，最多保留 6 帧。</p>
+          <div id="wallMotionActions" class="line">
+            <button class="plain" id="importWall">导入背景包</button><button class="plain" id="exportWall" hidden>保存背景包</button>
+            <button class="plain" id="reuseWall" hidden>恢复动图</button><button class="plain danger" id="clearWall" hidden>移除动图</button>
+          </div>
+          <div id="wallEdit" class="frameEdit" hidden></div>
+          <div id="wallSettings" class="pair" hidden>
+            <label class="field" for="wallMode">背景播放<select id="wallMode"><option value="once">亮屏播一次</option><option value="loop">亮屏时循环</option></select></label>
+            <label class="field" for="wallSpeed">背景速度<select id="wallSpeed"></select></label>
+          </div>
+          <p class="motionNote">实验功能 · 可叠加一个动图贴纸。建议先试亮屏播一次。</p>
+        </div>
         <div id="crop" class="block" hidden>
-          <label class="range">照片缩放<input id="zoom" type="range" min="100" max="300"><output></output></label>
+          <label class="range">画面缩放<input id="zoom" type="range" min="100" max="300"><output></output></label>
           <label class="range">左右取景<input id="panX" type="range"><output></output></label>
           <label class="range">上下取景<input id="panY" type="range"><output></output></label>
         </div>
@@ -179,7 +207,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
           <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
           <button id="addImage"><svg aria-hidden="true"><use href="#photo"/></svg>添加图片</button>
         </div>
-        <button id="addMotion"><span><strong>添加动图</strong><small>内置特效、GIF 或多张图片</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+        <button id="addMotion"><span><strong>添加动图</strong><small>人物动作、GIF 或多张图片</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
         <div class="pair tools">
           <button id="addBadge"><svg aria-hidden="true"><use href="#layersIcon"/></svg>自制数据组件</button>
           <button id="importPart"><svg aria-hidden="true"><use href="#open"/></svg>导入组件</button>
@@ -206,14 +234,16 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         </div>
       </section>
     </div>
-    <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图实验版为 167200917，相同 ID 会替换旧表盘。需要以后再改？用「保存工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
+    <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图贴纸为 167200917，动态背景为 167200918，相同 ID 会替换旧表盘。需要以后再改？用「保存工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
   </div>
 </main>
 <input type="file" id="cfgFile" accept=".json,application/json" hidden>
 <input type="file" id="partFile" accept=".json,application/json" hidden>
 <input type="file" id="picture" accept="image/png,image/jpeg,image/webp" hidden>
 <input type="file" id="motionFile" accept="image/gif,image/webp,image/png,image/jpeg" multiple hidden>
-<p id="msg" role="status"></p><p id="moved" class="sr" aria-live="polite"></p>
+<input type="file" id="wallFile" accept="image/gif,image/webp,image/png,image/jpeg" multiple hidden>
+<input type="file" id="wallPackage" accept=".json,application/json" hidden>
+<p id="msg" role="status"></p><p id="moved" class="sr" role="status" aria-live="polite"></p>
 <script>/*__FACEPACK__*/</script>
 <script>/*__TIMETABLE__*/</script>
 <script>const LUA_LOGIC = __LUA_LOGIC__;

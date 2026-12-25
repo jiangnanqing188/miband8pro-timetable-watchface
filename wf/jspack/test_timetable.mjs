@@ -159,6 +159,27 @@ console.log('data.lua / main.lua 生成');
     }
   }
 
+  const withWall = wall => T.buildDataLua({ ...input, wall });
+  const wallMin = { count: 2, period: 200, loop: false };
+  const wallMax = { count: 6, period: 500, loop: true };
+  ok('静态背景和仅局部动图不写 WALL', !dataLua.includes('M.WALL') && withWall(null) === dataLua &&
+     !withMotion(min).includes('M.WALL'));
+  ok('动态背景帧数、周期下限与单次播放', withWall(wallMin).includes(
+    'M.WALL = { count=2, period=200, loop=false }'));
+  const combo = T.buildDataLua({ ...input, wall: wallMax, motion: { ...min, period: 500 } });
+  ok('动态背景上限与同周期局部动图分别写入', combo.includes('M.WALL = { count=6, period=500, loop=true }') &&
+     combo.includes('M.MOTION = { x=0, y=0, count=2, period=500, loop=false }'));
+  for (const bad of [false, [], {}, { count: 3, period: 250 }, { ...wallMin, x: 0 },
+    { ...wallMin, src: 'other.png' }, { ...wallMin, [Symbol()]: 1 }, Object.create(wallMin),
+    { ...wallMin, loop: 'false' }, { ...wallMin, loop: 0 }]) {
+    assert.throws(() => withWall(bad), /背景/);
+  }
+  for (const key of ['count', 'period']) {
+    for (const value of [wallMin[key] - 1, wallMax[key] + 1, wallMin[key] + 0.5, String(wallMin[key]), NaN, '0 }; return M --']) {
+      assert.throws(() => withWall({ ...wallMin, [key]: value }), /背景/, `应拒绝动态背景 ${key}=${value}`);
+    }
+  }
+
   const mainLua = T.buildMainLua(dataLua, 'local x = 1');
   ok('内联成 DATA_INLINE', mainLua.includes('local DATA_INLINE = (function()'));
   ok('逻辑追加在后', mainLua.trim().endsWith('local x = 1'));

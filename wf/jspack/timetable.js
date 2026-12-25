@@ -189,7 +189,12 @@
     return map;
   }
 
-  /** 生成 data.lua：坐标、动图、图元宽度、课程表 */
+  function hasExactFields(value, fields) {
+    const keys = typeof value === 'object' && !Array.isArray(value) ? Reflect.ownKeys(value) : [];
+    return keys.length === fields.length && fields.every(k => keys.includes(k));
+  }
+
+  /** 生成 data.lua：坐标、动态背景、动图、图元宽度、课程表 */
   function buildDataLua(o) {
     const L = o.layout;
     const lines = [];
@@ -207,15 +212,24 @@
       lines.push(`M.LAYOUT.twelve = ${!!L.twelve}`);
       lines.push('M.BACKGROUND = true');
     }
+    const integer = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+    const wall = o.wall;
+    if (wall != null) {
+      if (!hasExactFields(wall, ['count', 'period', 'loop'])) {
+        throw new Error('动态背景配置只能包含 count、period、loop 三个字段');
+      }
+      const { count, period, loop } = wall;
+      if (!integer(count, 2, 6) || !integer(period, 200, 500) || typeof loop !== 'boolean') {
+        throw new Error('动态背景的帧数、帧间隔或循环设置无效');
+      }
+      lines.push(`M.WALL = { count=${count}, period=${period}, loop=${loop} }`);
+    }
     const motion = o.motion;
     if (motion != null) {
-      const fields = ['x', 'y', 'count', 'period', 'loop'];
-      const keys = typeof motion === 'object' && !Array.isArray(motion) ? Reflect.ownKeys(motion) : [];
-      if (keys.length !== fields.length || !fields.every(k => keys.includes(k))) {
+      if (!hasExactFields(motion, ['x', 'y', 'count', 'period', 'loop'])) {
         throw new Error('动图配置只能包含 x、y、count、period、loop 五个字段');
       }
       const { x, y, count, period, loop } = motion;
-      const integer = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
       if (!integer(x, 0, 335) || !integer(y, 0, 479) || !integer(count, 2, 16) ||
           !integer(period, 100, 500) || typeof loop !== 'boolean') {
         throw new Error('动图的坐标、帧数、帧间隔或循环设置无效');

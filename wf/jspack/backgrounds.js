@@ -3,12 +3,14 @@ const PRESETS = {
   dusk: '暮色山湖', moon: '月下星海', mist: '青山薄雾',
   silk: '紫罗兰', flame: '琥珀流光', black: '纯黑',
 };
+const WALL_PRESETS = { snowfall: '暮雪山湖', starfall: '流星夜' };
 const scenes = new Map();
+function sceneRandom(seed) {
+  return () => (seed = seed * 16807 % 2147483647) / 2147483647;
+}
 function scene(id) {
   if (scenes.has(id)) return scenes.get(id);
-  const c = canvas(W, H), x = ctxOf(c);
-  let seed = 248;
-  const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const c = canvas(W, H), x = ctxOf(c), rand = sceneRandom(248);
   function gradient(y, h, colors) {
     const g = x.createLinearGradient(0, y, 0, y + h);
     colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v));
@@ -133,13 +135,75 @@ function scene(id) {
   return c;
 }
 
-function background(bg, images) {
+function icyHalo(x, r) {
+  const g = x.createRadialGradient(0, 0, 0, 0, 0, r);
+  g.addColorStop(0, '#e0f8ff'); g.addColorStop(.25, '#99deff70'); g.addColorStop(1, '#78bdff00');
+  x.fillStyle = g; x.fillRect(-r, -r, 2*r, 2*r);
+}
+
+function drawSnowfall(x, frame) {
+  // 近处的冰晶随风旋转，远处的小雪点用固定种子布置，换帧只改变下落进度。
+  const crystals = [[27,104,5],[297,219,7],[116,204,4],[54,304,5],[263,339,4],[102,413,7],[289,432,5]];
+  const rand = sceneRandom(82719);
+  for (let i = 0; i < 110; i++) {
+    const [a, b, r] = crystals[i] || [rand()*W, rand()*H, .7 + rand()*1.2];
+    if (a > 35 && a < W-35 && b < 193) continue; // 给默认时间、日期留白
+    // 每条轨迹前后两片雪的亮度互补，跨过第六帧时继续向下，不倒放也不跳回。
+    const t = (frame + i) % 6 / 6;
+    for (const u of [t-1, t]) {
+      if (u === -1) continue;
+      x.save();
+      x.translate(a - u*(4+r) + r*Math.sin(i + u*Math.PI), b + u*(12 + 5*r));
+      x.globalAlpha = (.5 + .5*Math.cos(Math.PI*u)) * Math.min(.86, .42*r);
+      if (!crystals[i]) {
+        x.fillStyle = '#f4faff'; x.beginPath(); x.arc(0, 0, r, 0, 2*Math.PI); x.fill();
+      } else {
+        icyHalo(x, 2*r);
+        x.rotate(i + u*.65); x.beginPath();
+        for (let j = 0; j < 6; j++) {
+          x.moveTo(0, 0); x.lineTo(0, -r);
+          x.moveTo(-r*.27, -r*.77); x.lineTo(0, -r*.53); x.lineTo(r*.27, -r*.77);
+          x.rotate(Math.PI/3);
+        }
+        x.lineWidth = 1; x.strokeStyle = '#f6fdff'; x.stroke();
+      }
+      x.restore();
+    }
+  }
+}
+
+function drawStarfall(x, frame) {
+  // 顺着月下星海原有的光迹向左下方划过，三颗流星相隔两帧接力。
+  for (const [a, b, size, offset] of [[246,205,1,3],[78,206,.8,1],[315,228,.84,5]]) {
+    const t = (frame + offset) % 6 / 6;
+    if (!t) continue;
+    x.save(); x.translate(a, b); x.rotate(-Math.atan2(43, 68)); x.scale(size, size);
+    x.translate(-116*t, 0); x.globalAlpha = Math.sin(Math.PI*t) ** 2;
+    x.fillStyle = '#88dfff26'; x.beginPath(); x.moveTo(0, -4); x.lineTo(83, 0); x.lineTo(0, 4); x.fill();
+    const tail = x.createLinearGradient(0, 0, 104, 0);
+    tail.addColorStop(0, '#fffce0'); tail.addColorStop(.35, '#b7f3ffcb'); tail.addColorStop(1, '#82bfff00');
+    x.fillStyle = tail; x.beginPath(); x.moveTo(0, -1.6); x.lineTo(104, 0); x.lineTo(0, 1.6); x.fill();
+    for (const [dx, dy] of [[9,3],[17,-3],[28,4],[35,-5],[54,2]]) x.fillRect(dx, dy, 1.4, 1.4);
+    icyHalo(x, 16);
+    x.fillStyle = '#fffde7'; x.beginPath(); x.arc(0, 0, 2.2, 0, 2*Math.PI); x.fill();
+    x.restore();
+  }
+}
+
+function background(bg, images, index = 0) {
   const c = canvas(W, H), x = ctxOf(c);
-  if (bg.id === 'photo') {
-    const img = images.get(bg.photo);
-    const scale = Math.max(W / img.width, H / img.height) * bg.zoom / 100;
+  const wall = bg.id === 'motion' ? bg.wall : null;
+  if (bg.id === 'photo' || wall?.preset === '') {
+    const img = images.get(wall ? wall.frames[index] : bg.photo);
+    const crop = wall || bg;
+    const scale = Math.max(W / img.width, H / img.height) * crop.zoom / 100;
     const w = img.width * scale, h = img.height * scale;
-    x.drawImage(img, (W - w) * bg.panX / 100, (H - h) * bg.panY / 100, w, h);
+    x.drawImage(img, (W - w) * crop.panX / 100, (H - h) * crop.panY / 100, w, h);
+  } else if (wall) {
+    const snow = wall.preset === 'snowfall';
+    x.drawImage(scene(snow ? 'dusk' : 'moon'), 0, 0);
+    if (snow) drawSnowfall(x, index);
+    else drawStarfall(x, index);
   } else if (bg.id === 'gradient') {
     const g = x.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, bg.top); g.addColorStop(1, bg.bottom);

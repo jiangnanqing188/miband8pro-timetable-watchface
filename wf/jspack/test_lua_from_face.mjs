@@ -125,7 +125,7 @@ end
 
 `;
 const TEST = String.raw`
-ok("静态表盘只有分钟定时器", WF.D.MOTION == nil and #TIMERS == 1 and TIMERS[1].period == 60000)
+ok("静态表盘只有分钟定时器", WF.D.MOTION == nil and WF.D.WALL == nil and #TIMERS == 1 and TIMERS[1].period == 60000)
 local r = WF.render(CST(2026, 11, 3, 8, 30))
 ok("包里的脚本能跑", type(r) == "table")
 ok("学期起始正确（第9周）", r.week == 9, r.week)
@@ -187,24 +187,30 @@ ok("开学前不伪造第一周", glyphs(168, 394, {"b4_s","b4_s"}), VISIBLE())
 ` + SUMMARY);
 
 // 不手调 WF.render：通过包内注册的回调验证首屏、换帧、跨分钟和页面生命周期。
-for (const [name, loop] of [['motion', false], ['loop', true]]) {
-  loadFace(name);
-  run(`${name} tests`, HELPERS + String.raw`
-local loop, motion, layout = ${loop}, WF.D.MOTION, WF.D.LAYOUT
+const ANIMATION = HELPERS + String.raw`
+local motion, layout = WF.D.MOTION, WF.D.LAYOUT
+local function motionConfig(loop)
+  return motion and motion.x == 80 and motion.y == 210 and motion.count == 3 and motion.period == 200 and motion.loop == loop
+end
 local function frame(i) return single("m" .. i .. ".png", 80, 210) end
 local function clock(keys) return glyphs(layout.clock_x, layout.clock_y, keys) end
 local function date(day, wd)
   return glyphs(layout.date_x, layout.date_y, {"d1","d1","mo","d" .. day,"dd","sp","wk","w" .. wd})
 end
-local images, slots = #CREATED, 0
+local before = {"t2","t3","tc","t5","t9"}
+local images, slots, backgrounds = #CREATED, 0, 0
 for _, file in ipairs(CREATED) do
   if file:match("/m%d+%.png$") then slots = slots + 1 end
+  if file:match("/bg%d*%.png$") then backgrounds = backgrounds + 1 end
 end
-ok("动图参数与打包一致，loop=${loop}", motion and motion.x == 80 and motion.y == 210 and
-   motion.count == 3 and motion.period == 200 and motion.loop == loop)
+`;
+for (const [name, loop] of [['motion', false], ['loop', true]]) {
+  loadFace(name);
+  run(`${name} tests`, ANIMATION + String.raw`
+local loop = ${loop}
+ok("动图参数与打包一致，loop=${loop}", WF.D.WALL == nil and motionConfig(loop))
 ok("背景后、所有数据图元前只创建一个动图槽，初始显示第一帧", slots == 1 and
    CREATED[1] == SCRIPT_PATH .. "bg.png" and CREATED[2] == SCRIPT_PATH .. "m1.png" and frame(1), VISIBLE())
-local before = {"t2","t3","tc","t5","t9"}
 ok("首次打开为北京时间周日 23:59", clock(before) and date(8, 7), VISIBLE())
 NOW = NOW + 60
 ok("200ms 只推进一帧，不刷新时钟", TICK(200) == 1 and frame(2) and clock(before), VISIBLE())
@@ -232,5 +238,53 @@ pageOnResume()
 NOW = NOW + 60
 ok("重复恢复仍从首帧开始，不叠加定时器或图元", frame(1) and TICK(200) == 1 and TICK(60000) == 1 and
    frame(2) and clock({"t0","t0","tc","t0","t3"}) and #TIMERS == 2 and #CREATED == images, VISIBLE())
+` + SUMMARY);
+}
+
+for (const name of ['wall', 'combo']) {
+  loadFace(name);
+  run(`${name} tests`, ANIMATION + String.raw`
+local combo, wall = ${name === 'combo'}, WF.D.WALL
+local timers = combo and 3 or 2
+local bgSlot = ROW(0)[1]
+local function layers(bg, m)
+  local file = bg == 1 and "bg.png" or "bg" .. bg .. ".png"
+  local prefix = file .. "|" .. (combo and "m" .. m .. ".png|" or "")
+  return single(file, 0, 0) and ROW(0)[1] == bgSlot and VISIBLE():find(prefix, 1, true) == 1 and (not combo or frame(m))
+end
+ok("${name} 背景与局部动图参数及定时器数正确", wall and wall.count == 3 and wall.period == 250 and
+   wall.loop == combo and #TIMERS == timers and ((combo and motionConfig(false)) or (not combo and motion == nil)))
+ok("首帧只用一个底层背景槽，局部动图在数据之前", backgrounds == 1 and slots == (combo and 1 or 0) and
+   CREATED[1] == SCRIPT_PATH .. "bg.png" and layers(1, 1) and clock(before) and date(8, 7), VISIBLE())
+NOW = NOW + 60
+ok("250ms 只换背景，不推进动图或校时", TICK(250) == 1 and layers(2, 1) and clock(before) and date(8, 7), VISIBLE())
+if combo then
+  ok("200ms 只换局部动图", TICK(200) == 1 and layers(2, 2) and clock(before), VISIBLE())
+end
+local midnight = {"t0","t0","tc","t0","t0"}
+ok("跨零点只更新时钟与日期", TICK(60000) == 1 and clock(midnight) and date(9, 1) and layers(2, 2), VISIBLE())
+ok("背景第三帧显示一个周期再回 bg.png", TICK(250) == 1 and layers(3, 2) and TICK(250) == 1 and layers(1, 2), VISIBLE())
+if combo then
+  ok("局部动图播完回首帧，背景继续循环", TICK(200) == 1 and layers(1, 3) and TICK(200) == 1 and
+     layers(1, 1) and TICK(200) == 0 and TICK(250) == 1 and layers(2, 1), VISIBLE())
+else
+  ok("单次背景播完停在 bg.png", TICK(250) == 0 and layers(1, 1), VISIBLE())
+end
+NOW = NOW + 60
+local nextMinute = {"t0","t0","tc","t0","t1"}
+ok("单次动画停下后时钟仍按分钟更新", TICK(60000) == 1 and clock(nextMinute) and layers(combo and 2 or 1, 1), VISIBLE())
+pageOnResume()
+ok("恢复从各自首帧重播", layers(1, 1) and TICK(250) == 1 and TICK(200) == (combo and 1 or 0) and layers(2, 2), VISIBLE())
+pageOnPause()
+pageOnPause()
+NOW = NOW + 60
+ok("重复暂停后背景、局部动图和时钟全部停止", TICK(250) == 0 and TICK(200) == 0 and
+   TICK(60000) == 0 and layers(2, 2) and clock(nextMinute), VISIBLE())
+pageOnResume()
+ok("中途恢复立即校时，背景与局部动图回首帧", clock({"t0","t0","tc","t0","t2"}) and layers(1, 1) and
+   TICK(250) == 1 and layers(2, 1), VISIBLE())
+pageOnResume()
+ok("重复恢复不叠加定时器或图元", layers(1, 1) and TICK(250) == 1 and TICK(200) == (combo and 1 or 0) and
+   TICK(60000) == 1 and layers(2, 2) and #TIMERS == timers and #CREATED == images, VISIBLE())
 ` + SUMMARY);
 }

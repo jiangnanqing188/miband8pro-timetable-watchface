@@ -276,10 +276,93 @@ for (const preset of Object.keys(Motion.presets)) {
      first.readUInt32BE(20) === 120 && item.x === 88 && item.y === 348 && !first.equals(pack.files.get('lua/m12.png')));
 }
 for (const bad of [{period:99}, {loop:'false'}, {preset:'__proto__'}, {frames:frames.slice(0,1)},
+  {pose:'constructor'}, {flip:'0'}, {frames:[],pose:'jump'}, {pose:undefined,frames:[frames[0]]},
   {frames:Array(17).fill(frames[0])}, {frames:[frames[0],'https://invalid/']},
   {frames:[frames[0], createCanvas(64,33).toDataURL('image/png')]},
   {frames:[frames[0], createCanvas(161,33).toDataURL('image/png')]}]) {
   assert.throws(() => Motion.validate({...sticker,...bad}), /动图/);
+}
+
+console.log('单图动作和动态背景');
+const oldSticker = {...sticker}; delete oldSticker.pose; delete oldSticker.flip;
+Motion.validate(oldSticker);
+ok('旧动图无需重做，帧图和导出包不变', Buffer.from(buildFace({...empty,design:{...defaults(),decor:[oldSticker]}}))
+  .equals(Buffer.from(buildFace({...empty,design:{...defaults(),decor:[sticker]}}))));
+for (const pose of ['breathe','jump','sway']) {
+  const item = {...sticker,frames:[frames[0]],pose,flip:true};
+  Motion.validate(item);
+  const sample = {...empty,design:{...defaults(),decor:[item]}};
+  const {motion} = compose(sample), pack = unpack(Buffer.from(buildFace(sample)));
+  const first = motion.frame(0).getContext('2d');
+  ok(`${Motion.poses[pose]}：单图翻转，保留透明底`, pixel(first,52,16) === 'ff0000ff' && pixel(first,10,16) === '00000000');
+  const names = [...pack.files.keys()].filter(k => /^lua\/m\d+\.png$/.test(k));
+  ok(`${Motion.poses[pose]}：12 帧，动作写入图片而非脚本`, motion.data.count === 12 && names.length === 12 &&
+    !pack.files.get(names[0]).equals(pack.files.get(names[4])) && !pack.lua.includes(pose) &&
+    pack.files.get(names[4]).equals(Buffer.from(motion.frame(4).toBuffer('image/png'))));
+}
+const wallFrames = ['#101122','#203346','#456789'].map(color => {
+  const c = createCanvas(168,240), ctx = c.getContext('2d');
+  ctx.fillStyle = color; ctx.fillRect(0,0,168,240);
+  const src = c.toDataURL('image/jpeg'); images.set(src,c); return src;
+});
+const wall = {preset:'',frames:wallFrames,period:250,loop:false,zoom:100,panX:50,panY:50};
+Motion.validateWall(wall);
+for (const bad of [{period:199},{period:501},{loop:1},{preset:'__proto__'},{frames:[wallFrames[0]]},
+  {frames:Array(7).fill(wallFrames[0])},{preset:'starfall'},{frames:[wallFrames[0],frames[0]]}]) {
+  assert.throws(() => Motion.validateWall({...wall,...bad}), /动态背景/);
+}
+const backdrop = {...hidden,design:defaults()};
+Object.assign(backdrop.design.bg,{id:'motion',wall});
+backdrop.design.decor.push({kind:'image',data:'stamp',x:64,y:380,size:32});
+const wallBytes = Buffer.from(buildFace(backdrop)), wallPack = unpack(wallBytes);
+const backgrounds = pack => [...pack.files.keys()].filter(k => /^lua\/bg\d*\.png$/.test(k));
+ok('全屏动态背景单独使用 ID 167200918，不夹带局部动画和隐藏课程', wallBytes.toString('ascii',0x28,0x31) === '167200918' &&
+  backgrounds(wallPack).length === 3 && !wallPack.files.has('lua/m1.png') && !wallBytes.includes('隐藏测试课'));
+wall.loop = true;
+backdrop.design.decor.push({...sticker,loop:false});
+const comboBytes = Buffer.from(buildFace(backdrop)), comboPack = unpack(comboBytes), combo = compose(backdrop);
+ok('双层共存只写入安全的运行参数，静态表盘和旧动图不启用背景动画', comboBytes.toString('ascii',0x28,0x31) === '167200918' &&
+  comboPack.lua.includes('M.WALL =') && comboPack.lua.includes('M.MOTION =') && !comboPack.lua.includes('data:image') &&
+  !plain.lua.includes('M.WALL =') && !loop.lua.includes('M.WALL =') && !comboBytes.includes('ROOM-HIDDEN'));
+for (const [i,key] of backgrounds(comboPack).entries()) {
+  const data = comboPack.files.get(key), bg = await loadImage(data);
+  pen.drawImage(bg,0,0);
+  const solid = pixel(pen,10,10);
+  ok(`第 ${i+1} 帧：全尺寸，静态贴纸常驻，背景无人物和时钟`, bg.width === 336 && bg.height === 480 &&
+    data.equals(wallPack.files.get(key)) && pixel(pen,64,390) === 'ff0000ff' && pixel(pen,80,210) === solid &&
+    Buffer.from(pen.getImageData(12,24,310,150).data).equals(Buffer.from(pen.getImageData(12,214,310,150).data)));
+  combo.motion.paint(pen,1,i);
+  ok(`第 ${i+1} 帧：背景换图时贴纸仍是第二帧`, pixel(pen,10,10) === solid && pixel(pen,100,210) === '00ff00ff');
+}
+for (const preset of ['snowfall','starfall']) {
+  const design = defaults(); design.bg.id = preset === 'snowfall' ? 'dusk' : 'moon';
+  const sample = {...empty,design}, before = Buffer.from(buildFace(sample)), id = design.bg.id;
+  Object.assign(design.bg,{id:'motion',wall:{preset,frames:[],period:333,loop:false}});
+  const pack = unpack(Buffer.from(buildFace(sample)));
+  ok(`${preset} 有 6 张不同的全屏背景`, new Set(backgrounds(pack).map(key => pack.files.get(key).toString('base64'))).size === 6);
+  design.bg.id = id;
+  ok(`${preset} 切回静态不会污染底图缓存或附带隐藏帧`, before.equals(Buffer.from(buildFace(sample))));
+}
+// 用难压缩的合成素材实测体积保护，不依赖设备的可用内存或模拟打包器。
+{
+  let seed = 9;
+  async function noisy(w,h,type) {
+    const c = createCanvas(w,h), ctx = c.getContext('2d'), art = ctx.createImageData(w,h);
+    for (let i=0; i<art.data.length; i++) {
+      seed = (Math.imul(1664525,seed) + 1013904223) >>> 0;
+      art.data[i] = i%4 === 3 ? 255 : seed >>> 24;
+    }
+    ctx.putImageData(art,0,0);
+    const src = c.toDataURL(type,.87); images.set(src,await loadImage(src)); return src;
+  }
+  const design = defaults(), sample = {...empty,design};
+  const busy = {...wall,frames:Array(6).fill(await noisy(336,480,'image/jpeg'))};
+  const sticker = {...Motion.create(),x:168,y:200,preset:'',size:160,frames:Array(16).fill(await noisy(140,140,'image/png'))};
+  Motion.validateWall(busy); Motion.validate(sticker);
+  Object.assign(design.bg,{id:'motion',wall:busy}); design.decor.push(sticker);
+  assert.throws(() => buildFace(sample), /动态背景试用上限/);
+  busy.frames.length = 2;
+  ok('超过 4 MiB 停止导出，删减背景帧后可重试', buildFace(sample).length < 4*1024*1024);
 }
 
 // 实际打包提取的脚本供 test_lua_from_face.mjs 使用。
@@ -288,6 +371,8 @@ if (!fail) {
   fs.writeFileSync(path.join(root, 'out/_extracted_custom.lua'), customPack.lua);
   fs.writeFileSync(path.join(root, 'out/_extracted_motion.lua'), once.lua);
   fs.writeFileSync(path.join(root, 'out/_extracted_loop.lua'), loop.lua);
+  fs.writeFileSync(path.join(root, 'out/_extracted_wall.lua'), wallPack.lua);
+  fs.writeFileSync(path.join(root, 'out/_extracted_combo.lua'), comboPack.lua);
   fs.writeFileSync(path.join(root, 'out/kebiao-app.face'), face);
   console.log(`\n已写出 out/kebiao-app.face（${(face.length / 1024).toFixed(0)} KB）`);
 }

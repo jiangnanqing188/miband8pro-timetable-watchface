@@ -22,6 +22,8 @@ try {
       const [file] = await Promise.all([page.waitForEvent('download'), click(sel)]);
       return readFile(await file.path());
     };
+    // 跨分钟时封面会自然变化，固定时钟再比较拆帧前后的完整文件。
+    await page.clock.setFixedTime(new Date('2026-11-08T23:59:00+08:00'));
     await page.goto(url);
     await page.waitForSelector('[data-key=clock]');
     assert.equal((await download('#gen')).readUInt32LE(0x10), 0x800);
@@ -89,6 +91,7 @@ try {
     await motionFile({name:'long.gif', mimeType:'image/gif', buffer:long});
     await page.waitForSelector('[data-frame="15"]');
     await click('[data-frame="15"]');
+    for (const edit of ['next','copy','insert']) assert.equal(await page.locator(`[data-edit=${edit}]`).getAttribute('aria-disabled'),'true');
     assert.deepEqual(await rgb(), [0,0,255]);
     for (const [ext,buffer] of [['gif',gif],['webp',webp]]) {
       await motionFile({name:`test.${ext}`,mimeType:`image/${ext}`,buffer});
@@ -131,6 +134,140 @@ try {
     await page.waitForSelector('[data-layer=custom1]');
     await page.reload(); await click('[data-tab=widgets]'); await click('[data-layer=custom1]');
     assert.deepEqual(JSON.parse(await download('#exportPart')),partMotion);
+    // 帧编辑：排序保留按钮节点，选中帧、实际图像和保存的资源顺序一致。
+    const pick = async (sel, files) => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), click(sel)]);
+      assert.equal(chooser.isMultiple(),sel === '#uploadWall');
+      await chooser.setFiles(files);
+    };
+    const edit = action => click(`#frameEdit [data-edit=${action}]`);
+    const order = () => page.evaluate(() => playing.item.frames);
+    await click('[data-frame="1"]');
+    const green = await page.locator('[data-frame="1"]').elementHandle();
+    await edit('prev');
+    assert(await green.evaluate(el => el === document.querySelector('[data-frame="0"][aria-current]')));
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.edit),'prev');
+    assert.deepEqual(await order(),[m.frames[1],m.frames[0],m.frames[2]]);
+    assert.deepEqual(await rgb(),[0,255,0]);
+    if (mobile) await page.evaluate(() => { document.querySelector('#frameEdit .frameStrip').moveBefore = undefined; });
+    await edit('next'); assert.deepEqual(await order(),m.frames);
+    await edit('copy'); assert.deepEqual(await order(),[m.frames[0],m.frames[1],m.frames[1],m.frames[2]]);
+    await edit('remove'); await edit('remove');
+    assert.deepEqual(await order(),m.frames.slice(0,2));
+    assert.equal(await page.locator('[data-edit=remove]').getAttribute('aria-disabled'),'true');
+    await pick('[data-edit=insert]',png('blue.png',2));
+    await page.waitForFunction(() => playing.data.count === 3 && frame === 2);
+    assert.deepEqual(await order(),m.frames);
+    await click('#undo'); await page.waitForFunction(() => playing.data.count === 2);
+    await click('#redo'); await page.waitForFunction(() => playing.data.count === 3);
+    assert.deepEqual(JSON.parse(await download('#exportPart')),partMotion);
+
+    // 照片和动图分别取景；导出背景首帧不能含前景。两层可以各自单播和循环。
+    await click('[data-tab=wall]'); await pick('#uploadBg',png('photo.png',0));
+    await page.locator('#zoom').fill('173');
+    await click('#browseMoving'); await click('[data-wall=snowfall]');
+    await page.waitForFunction(() => wallPlaying.data.count === 6 && paused);
+    const snow = await download('#gen');
+    assert.equal(snow.toString('ascii',0x28,0x31),'167200918');
+    assert(snow.includes('lua/bg6.png') && snow.includes('lua/m3.png') && !snow.includes('示例课'));
+    const snowFile = JSON.parse(await download('#exportWall'));
+    assert.deepEqual(snowFile,{kind:'wall',wall:{preset:'snowfall',frames:[],period:333,loop:false},dim:0});
+    await click('[data-wall=starfall]');
+    await pick('#uploadWall',{name:'long.gif',mimeType:'image/gif',buffer:long});
+    await page.getByText(/从 18 帧中抽取 6 帧背景/).waitFor();
+    assert.equal(await page.locator('#zoom').inputValue(),'100');
+    assert.equal(await page.locator('#wallEdit [data-edit=copy]').getAttribute('aria-disabled'),'true');
+    await page.locator('#zoom').fill('211');
+    await click('#browseStill'); await click('#reusePhoto');
+    assert.equal(await page.locator('#zoom').inputValue(),'173');
+    const stillPack = await download('#gen');
+    assert(!stillPack.includes('lua/bg2.png') && stillPack.includes('167200917'));
+    await click('#browseMoving'); await click('#reuseWall');
+    assert.equal(await page.locator('#zoom').inputValue(),'211');
+    await pick('#uploadWall',{name:'bg.webp',mimeType:'image/webp',buffer:webp});
+    await page.waitForFunction(() => wallPlaying?.data.count === 3);
+    const walls = () => page.evaluate(() => wallPlaying.item.frames);
+    const [redBg,greenBg,blueBg] = await walls();
+    await click('#wallEdit [data-frame="1"]'); await click('#wallEdit [data-edit=prev]');
+    assert.deepEqual(await walls(),[greenBg,redBg,blueBg]);
+    await click('#wallEdit [data-edit=remove]');
+    assert.deepEqual(await walls(),[redBg,blueBg]);
+    await pick('#wallEdit [data-edit=insert]',png('new.png',1));
+    await page.waitForFunction(() => wallFrame === 1 && wallPlaying.data.count === 3);
+    assert.deepEqual(await walls(),[redBg,greenBg,blueBg]);
+    assert.deepEqual(await order(),m.frames);
+    const wallPixels = () => page.evaluate(() => [...ctxOf($('#pv')).getImageData(10,10,1,1).data]);
+    assert((await wallPixels())[1] >= 250);
+    await click('[data-tab=widgets]'); await click('[data-layer=custom1]'); await click('#frameEdit [data-frame="2"]');
+    assert((await wallPixels())[1] >= 250); assert.deepEqual(await rgb(),[0,0,255]);
+    await click('[data-tab=wall]');
+    await page.locator('#wallSpeed').selectOption('250'); await page.locator('#wallMode').selectOption('loop');
+    await page.locator('#dim').fill('15');
+    const bg = await download('#exportBg');
+    assert.deepEqual([bg.readUInt32BE(16),bg.readUInt32BE(20)],[336,480]);
+    const raw = await page.evaluate(() => background(state.design.bg,images).toDataURL().split(',')[1]);
+    assert(bg.equals(Buffer.from(raw,'base64')));
+    const combo = await download('#exportCfg');
+    const wallFile = await download('#exportWall'), wallData = JSON.parse(wallFile);
+    assert.deepEqual(wallData,{kind:'wall',wall:JSON.parse(combo).design.bg.wall,dim:15});
+    assert(!wallFile.includes('示例课') && !wallFile.includes('image/png') && !wallFile.includes('semesterStart'));
+    assert(!wallFile.includes(JSON.parse(combo).design.bg.photo));
+    await click('#clearWall'); await click('#browseMoving');
+    await pick('#importWall',jsonFile(bytes));
+    await page.getByText(/背景包导入失败/).waitFor();
+    assert(await page.evaluate(() => !wallPlaying));
+    // 背景包无需 ImageDecoder，白名单以外的附加内容不会传给下一位使用者。
+    await page.evaluate(() => { window.ImageDecoder = undefined; });
+    wallData.wall.hiddenPhoto = 'private';
+    await pick('#importWall',jsonFile(Buffer.from(JSON.stringify(wallData))));
+    await page.getByText(/已导入动态背景/).waitFor();
+    assert((await download('#exportWall')).equals(wallFile));
+    assert.deepEqual(JSON.parse(await download('#exportCfg')),JSON.parse(combo));
+    await pick('#uploadWall',Array.from({length:7},(_,i) => png(`${i}.png`,i%3)));
+    await page.getByText(/一次最多选择 6 张图片/).waitFor();
+    for (const change of [{period:199},{panX:-1},{frames:[m.frames[1],m.frames[2]]}]) {
+      const bad = JSON.parse(combo); Object.assign(bad.design.bg.wall,change);
+      await page.evaluate(() => { document.querySelector('#msg').textContent = ''; });
+      await page.locator('#cfgFile').setInputFiles(jsonFile(Buffer.from(JSON.stringify(bad))));
+      await page.getByText(/导入失败：/).waitFor();
+    }
+    await page.reload(); await page.waitForFunction(() => wallPlaying?.data.count === 3 && playing?.data.count === 3);
+    assert.deepEqual(JSON.parse(await download('#exportCfg')),JSON.parse(combo));
+    await click('[data-tab=widgets]'); await click('[data-layer=custom1]');
+    assert.deepEqual(JSON.parse(await download('#exportPart')),partMotion);
+    await page.locator('#motionMode').selectOption('once'); await click('#playMotion');
+    await page.waitForFunction(() => motionDone && wallFrame !== 0 && !paused);
+    await click('#playMotion'); await click('#playMotion');
+    await page.waitForFunction(() => wallFrame === 0);
+    assert(await page.evaluate(() => motionDone && frame === 0 && !paused));
+
+    // 单图做动作、组件往返、拆成透明帧、原地转换普通贴纸。
+    await pick('#loadPerson',png('person.png',0));
+    await page.waitForSelector('#splitPose');
+    assert.equal(await page.locator('#pose').inputValue(),'breathe');
+    await page.locator('#pose').selectOption('jump'); await click('#flip');
+    const person = await download('#exportPart'), single = JSON.parse(person).component;
+    assert(single.frames.length === 1 && single.flip && single.pose === 'jump' && !person.includes('image/jpeg') && !person.includes('示例课'));
+    await click('#delDecor'); await page.locator('#partFile').setInputFiles(jsonFile(person));
+    await page.waitForFunction(() => playing?.item.pose === 'jump' && playing.data.count === 12);
+    const jumping = await download('#gen'); assert(jumping.includes('lua/m12.png') && jumping.includes('lua/bg3.png'));
+    await click('#splitPose'); await page.waitForSelector('#frameEdit [data-frame="11"]');
+    assert(await page.evaluate(() => paused && playing.item.pose === 'natural' && !playing.item.flip));
+    assert(jumping.equals(await download('#gen')), '拆帧前后导出应逐字节不变');
+    await edit('remove'); assert.equal((await order()).length,11);
+    await click('#undo'); await page.waitForSelector('#frameEdit [data-frame="11"]');
+    await click('#back'); await pick('#addImage',png('picture.png',2)); await click('#animateImage');
+    await page.getByText(/已有动图贴纸/).waitFor();
+    await click('#back'); await click('[data-layer=custom1]'); await click('#delDecor');
+    assert((await download('#gen')).includes('lua/bg3.png'));
+    await click('[data-layer=custom1]'); await click('#animateImage'); await page.waitForSelector('#splitPose');
+    assert.equal(await page.locator('#pose').inputValue(),'breathe');
+    await page.locator('#pose').selectOption('sway'); await click('[data-effect=fireflies]');
+    await click('#splitPose'); await page.waitForSelector('#frameEdit [data-frame="11"]');
+    await click('[data-tab=wall]'); await click('#clearWall');
+    assert(await page.evaluate(() => !state.design.bg.wall && !wallPlaying && playing.data.count === 12));
+    await page.locator('#cfgFile').setInputFiles(jsonFile(project)); await page.getByText(/已导入工程/).waitFor();
+    await click('[data-layer=custom1]');
     // 无原生解码器也能加载已拆帧组件、自己制作序列；导入失败不改变当前动图。
     await page.evaluate(() => { window.ImageDecoder = undefined; });
     await motionFile({name:'test.gif',mimeType:'image/gif',buffer:gif});
@@ -160,6 +297,6 @@ try {
     await page.getByText('保存失败：无法写入', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(`✓ ${width}px：离线生成、模板、撤销、校验、组件隐私、草稿恢复、保存失败、GIF/WebP 和序列帧、拖动、播放、导出`);
+    console.log(`✓ ${width}px：离线生成、模板、撤销、校验、组件隐私、草稿恢复、保存失败、GIF/WebP 和序列帧、拖动、独立双层播放、人物动作、帧编辑、导出`);
   }
 } finally { await browser.close(); }

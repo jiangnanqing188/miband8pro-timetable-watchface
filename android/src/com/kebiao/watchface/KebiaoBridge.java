@@ -27,7 +27,8 @@ public class KebiaoBridge {
 
     private static String mimeType(String filename) {
         if ("kebiao.face".equals(filename)) return "application/octet-stream";
-        if ("表盘工程.json".equals(filename) || "表盘组件.json".equals(filename)) return "application/json";
+        if ("表盘工程.json".equals(filename) || "表盘组件.json".equals(filename)
+                || "动态背景.json".equals(filename)) return "application/json";
         if ("表盘背景.png".equals(filename)) return "image/png";
         return null;
     }

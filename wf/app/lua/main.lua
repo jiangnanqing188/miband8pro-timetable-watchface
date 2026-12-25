@@ -122,8 +122,9 @@ local function paint(o, file, x, y, on)
     return WID[file:match("([^/]+)%.png$") or ""] or 0
 end
 
--- 背景包含所有静态文字和图片。旧版电脑生成的数据不带 BACKGROUND 和开关。
-if D.BACKGROUND then paint(glyph_slot("bg.png"), "bg.png", 0, 0) end
+-- 背景始终共用最底层的一个槽。旧版电脑生成的数据没有背景。
+local wall_obj = (D.BACKGROUND or D.WALL) and glyph_slot("bg.png")
+if wall_obj and not D.WALL then show(wall_obj, true) end
 -- 动图在背景与数据图元之间，所有帧共用一个图片对象。
 local motion = D.MOTION
 local motion_obj = motion and glyph_slot("m1.png")
@@ -332,33 +333,42 @@ local timer = lvgl.Timer {
     cb = function() pcall(render, os.time()) end,
 }
 
-local motion_timer, frame
-local function show_frame(i)
-    frame = i
-    paint(motion_obj, "m" .. i .. ".png", motion.x, motion.y)
-end
-
-if motion then
-    show_frame(1)
-    motion_timer = lvgl.Timer {
-        period = motion.period,
+-- 每层独立计帧和暂停，即使周期相同也不共享播放进度。
+local animations = {}
+local function animate(config, draw)
+    local a = { frame = 1, draw = draw }
+    draw(1)
+    a.timer = lvgl.Timer {
+        period = config.period,
         cb = function()
-            show_frame(frame % motion.count + 1)
-            if frame == 1 and not motion.loop then motion_timer:pause() end
+            a.frame = a.frame % config.count + 1
+            draw(a.frame)
+            if a.frame == 1 and not config.loop then a.timer:pause() end
         end,
     }
+    animations[#animations + 1] = a
+end
+
+if D.WALL then
+    animate(D.WALL, function(i)
+        paint(wall_obj, i == 1 and "bg.png" or "bg" .. i .. ".png", 0, 0)
+    end)
+end
+if motion then
+    animate(motion, function(i) paint(motion_obj, "m" .. i .. ".png", motion.x, motion.y) end)
 end
 
 pageOnPause = function()
     timer:pause()
-    if motion_timer then motion_timer:pause() end
+    for _, a in ipairs(animations) do a.timer:pause() end
 end
 pageOnResume = function()
     timer:resume()
     pcall(render, os.time())
-    if motion_timer then
-        show_frame(1)
-        motion_timer:resume()
+    for _, a in ipairs(animations) do
+        a.frame = 1
+        a.draw(1)
+        a.timer:resume()
     end
 end
 

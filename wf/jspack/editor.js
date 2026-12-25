@@ -85,7 +85,7 @@ function layerName(key) {
   if (builtins[key]) return builtins[key][0];
   const item = layer(key);
   if (item.kind === 'badge') return item.text || Badge.sources[item.source];
-  if (item.kind === 'motion') return '动图 · ' + (Motion.presets[item.preset] || `${item.frames.length} 帧`);
+  if (item.kind === 'motion') return '动图 · ' + (Motion.presets[item.preset] || (item.frames.length === 1 ? Motion.poses[item.pose] : `${item.frames.length} 帧`));
   return item.kind === 'image' ? '图片贴纸' : item.text || '文字';
 }
 function switchTab(id) {
@@ -106,11 +106,12 @@ function checkDesign(d) {
   const integer = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
   const color = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   const bg = d.bg;
-  requireValid(bg && [...Object.keys(PRESETS), 'photo', 'gradient'].includes(bg.id) &&
+  requireValid(bg && [...Object.keys(PRESETS), 'photo', 'gradient', 'motion'].includes(bg.id) &&
     color(bg.top) && color(bg.bottom) && integer(bg.dim, 0, 85) && integer(bg.zoom, 100, 300) &&
     integer(bg.panX, 0, 100) && integer(bg.panY, 0, 100) && typeof bg.photo === 'string' && (bg.id !== 'photo' || bg.photo));
+  if (bg.id === 'motion' || bg.wall !== undefined) Motion.validateWall(bg.wall);
   requireValid(Array.isArray(d.decor) && d.decor.length <= MAX_DECOR);
-  if (d.decor.filter(o => o?.kind === 'motion').length > 1) throw new Error('每张表盘只能添加一个动图');
+  if (d.decor.filter(o => o?.kind === 'motion').length > 1) throw new Error('每张表盘只能添加一个动图贴纸');
   function check(k, o) {
     requireValid(o && integer(o.x, 0, W) && integer(o.y, 0, H));
     if (k !== 'cards') requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || k === 'motion' || color(o.color)));
@@ -140,8 +141,10 @@ async function restore(raw) {
   const cfg = { semesterStart: o.semesterStart, periods: o.periods, courses: o.courses,
     design: o.design === undefined ? defaults(true) : o.design };
   checkDesign(cfg.design);
-  const sources = [cfg.design.bg.photo, ...cfg.design.decor.flatMap(imageSources)];
+  const bg = cfg.design.bg;
+  const sources = [bg.photo, ...(bg.wall?.frames || []), ...cfg.design.decor.flatMap(imageSources)];
   const loaded = await decodeImages(sources);
+  if (bg.wall) checkWallSize(bg.wall.frames,loaded);
   // 原版备份的 weeks 可能是数字列表，统一成编辑框可读的表达式。
   for (const c of cfg.courses) if (Array.isArray(c.weeks)) c.weeks = Timetable.compactWeeks(Timetable.parseWeeks(c.weeks));
   images.clear(); loaded.forEach((img, src) => images.set(src, img));
@@ -150,6 +153,13 @@ async function restore(raw) {
 function imageSources(item) {
   if (item.kind === 'motion') return item.frames;
   return item.kind === 'text' ? [] : [item.data];
+}
+function checkWallSize(frames, loaded) {
+  if (!frames.length) return;
+  const first = loaded.get(frames[0]);
+  if (Math.max(first.width, first.height) > H || frames.some(src => {
+    const img = loaded.get(src); return img.width !== first.width || img.height !== first.height;
+  })) throw new Error('动态背景帧的尺寸不一致或过大');
 }
 async function decodeImages(sources) {
   const loaded = new Map();
@@ -165,32 +175,46 @@ async function decodeImages(sources) {
 
 // 播放进度属于预览，不进入工程、撤销栈或手环封面。暂停时移动组件也保留当前帧。
 const playMotion = $('#playMotion'), reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let playing, playTimer, frame = 0, paused = false, offscreen = false;
-function scheduleMotion() {
-  clearTimeout(playTimer);
-  $('#frameStrip [aria-current]')?.removeAttribute('aria-current');
-  if (paused && playing) $(`[data-frame="${frame}"]`)?.setAttribute('aria-current','true');
-  playMotion.hidden = !playing;
-  if (!playing) return;
-  playMotion.innerHTML = paused ? icon('playIcon') + (frame ? '继续动图' : '播放动图') : icon('pauseIcon') + '暂停动图';
-  if (paused || document.hidden || offscreen) return;
-  function advance() {
-    frame = (frame + 1) % playing.data.count;
-    playing.paint(ctxOf($('#pv')), frame);
-    if (!frame && !playing.data.loop) { paused = true; scheduleMotion(); }
-    else playTimer = setTimeout(advance, playing.data.period);
-  }
-  playTimer = setTimeout(advance, playing.data.period);
+let playing, wallPlaying, playTimer, wallTimer, frame = 0, wallFrame = 0, paused = false, offscreen = false;
+let motionDone = false, wallDone = false;
+function paintPreviewFrame() {
+  (playing || wallPlaying).paint(ctxOf($('#pv')), frame, wallFrame);
 }
-function previewMotion(motion) {
-  const restart = motion?.item !== playing?.item || motion?.data.period !== playing?.data.period ||
-    motion?.data.loop !== playing?.data.loop;
-  if (restart) { paused = reduceMotion.matches; frame = 0; }
-  playing = motion;
-  if (motion && frame) motion.paint(ctxOf($('#pv')), frame);
+function scheduleMotion() {
+  clearInterval(playTimer); clearInterval(wallTimer);
+  syncFrames(false); syncFrames(true);
+  playMotion.hidden = !playing && !wallPlaying;
+  if (playMotion.hidden) return;
+  playMotion.innerHTML = paused ? icon('playIcon') + (frame || wallFrame ? '继续动图' : '播放动图') : icon('pauseIcon') + '暂停动图';
+  if (paused || document.hidden || offscreen) return;
+  function advance(wall) {
+    const {count,loop} = (wall ? wallPlaying : playing).data;
+    const next = ((wall ? wallFrame : frame) + 1) % count;
+    if (wall) wallFrame = next; else frame = next;
+    paintPreviewFrame();
+    if (!next && !loop) {
+      if (wall) { wallDone = true; clearInterval(wallTimer); }
+      else { motionDone = true; clearInterval(playTimer); }
+      if ((!playing || motionDone) && (!wallPlaying || wallDone)) { paused = true; scheduleMotion(); }
+    }
+  }
+  if (playing && !motionDone) playTimer = setInterval(advance, playing.data.period, false);
+  if (wallPlaying && !wallDone) wallTimer = setInterval(advance, wallPlaying.data.period, true);
+}
+function previewMotion(motion, wall) {
+  const differs = (a,b) => a?.item !== b?.item || a?.data.period !== b?.data.period || a?.data.loop !== b?.data.loop;
+  const restart = differs(motion,playing) || differs(wall,wallPlaying);
+  if (restart) {
+    paused = reduceMotion.matches; frame = wallFrame = 0; motionDone = wallDone = false;
+  }
+  playing = motion; wallPlaying = wall;
+  if (frame || wallFrame) paintPreviewFrame();
   if (restart) scheduleMotion();
 }
-playMotion.onclick = () => { paused = !paused; scheduleMotion(); };
+playMotion.onclick = () => {
+  if (paused && (!playing || motionDone) && (!wallPlaying || wallDone)) motionDone = wallDone = false;
+  paused = !paused; scheduleMotion();
+};
 reduceMotion.addEventListener('change', () => {
   if (reduceMotion.matches) { paused = true; scheduleMotion(); }
 });
@@ -213,7 +237,7 @@ function draw() {
   const view = compose(state, now);
   boxes = view.boxes;
   ctxOf($('#pv')).drawImage(view.preview, 0, 0);
-  previewMotion(view.motion);
+  previewMotion(view.motion, view.wall);
   const week = Timetable.weekOf(state.semesterStart, now.date);
   $('#curWeek').textContent = week < 1 ? '尚未开学，开学后显示教学周' : week > 99 ? '学期已超过 99 周，请检查开学日期' : `今天是第 ${week} 周`;
   for (const el of [...area.children]) if (!boxes[el.dataset.key]) el.remove();
@@ -281,23 +305,119 @@ for (const [id, label] of Object.entries(PRESETS)) {
   btn.onclick = () => { state.design.bg.id = id; showBackground(); changed(); };
   $('#presets').appendChild(btn);
 }
+function browseWall(moving) {
+  $('#stillChoices').hidden = moving; $('#movingChoices').hidden = !moving;
+  $('#browseStill').setAttribute('aria-pressed', !moving);
+  $('#browseMoving').setAttribute('aria-pressed', moving);
+}
+$('#browseStill').onclick = () => browseWall(false);
+$('#browseMoving').onclick = () => browseWall(true);
+function selectWall(wall) {
+  Object.assign(state.design.bg, {id:'motion', wall});
+  pruneImages(); showBackground(); changed();
+}
+for (const [preset,label] of Object.entries(WALL_PRESETS)) {
+  const btn = document.createElement('button');
+  const wall = { preset, frames:[], period:333, loop:false };
+  btn.className = 'tile'; btn.dataset.wall = preset; btn.innerHTML = `<span>${label}</span>`;
+  btn.prepend(background({...defaults().bg, id:'motion', wall}, images, 2));
+  btn.onclick = () => selectWall({...wall});
+  $('#wallTiles').insertBefore(btn,$('#uploadWall'));
+}
+$('#uploadWall').onclick = () => $('#wallFile').click();
+$('#wallFile').onchange = async e => {
+  const files = [...e.target.files], bg = state.design.bg, old = bg.wall, id = bg.id, button = $('#uploadWall');
+  e.target.value = '';
+  if (!files.length) return;
+  const label = [...button.childNodes], oldFrames = old?.frames;
+  button.disabled = true; button.textContent = '正在处理…';
+  try {
+    const { frames, period, originalCount } = await Motion.read(files, true);
+    const wall = {preset:'', frames, period, loop:false, zoom:100, panX:50, panY:50};
+    Motion.validateWall(wall);
+    const loaded = await decodeImages(frames);
+    if (state.design.bg !== bg || bg.wall !== old || oldFrames !== old?.frames || bg.id !== id) return;
+    loaded.forEach((img,src) => images.set(src,img)); selectWall(wall);
+    tell(originalCount === frames.length ? `已导入 ${frames.length} 帧背景` : `已从 ${originalCount} 帧中抽取 ${frames.length} 帧背景`);
+  } catch (err) { tell('背景导入失败：' + (err instanceof DOMException ? '无法解码，请检查动图是否完整' : err.message), true); }
+  finally { button.disabled = false; button.replaceChildren(...label); }
+};
+// 分享只包含当前动图和取景。即使原工程带额外字段，也不带出照片、课表或贴纸。
+function wallFields(wall) {
+  Motion.validateWall(wall);
+  const {preset,frames,period,loop,zoom,panX,panY} = wall;
+  return preset ? {preset,frames,period,loop} : {preset,frames,period,loop,zoom,panX,panY};
+}
+$('#exportWall').onclick = () => {
+  const {wall,dim} = state.design.bg;
+  try { saveJSON({kind:'wall',wall:wallFields(wall),dim}, '动态背景.json'); }
+  catch (err) { tell(err.message,true); }
+};
+$('#importWall').onclick = () => $('#wallPackage').click();
+$('#wallPackage').onchange = async e => {
+  const file = e.target.files[0], bg = state.design.bg, old = bg.wall, id = bg.id, oldFrames = old?.frames;
+  e.target.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 2*1024*1024) throw new Error('背景包不能大于 2 MB');
+    const data = JSON.parse(await file.text());
+    if (data?.kind !== 'wall' || !Number.isInteger(data.dim) || data.dim < 0 || data.dim > 85) throw new Error('请选择工坊保存的动态背景 JSON');
+    const wall = wallFields(data.wall), loaded = await decodeImages(wall.frames);
+    checkWallSize(wall.frames,loaded);
+    if (state.design.bg !== bg || bg.wall !== old || oldFrames !== old?.frames || bg.id !== id) return;
+    loaded.forEach((img,src) => images.set(src,img));
+    bg.dim = data.dim; selectWall(wall); tell('已导入动态背景，原有组件不变');
+  } catch (err) { tell('背景包导入失败：' + err.message,true); }
+};
+$('#reuseWall').onclick = () => selectWall(state.design.bg.wall);
+$('#clearWall').onclick = () => {
+  const bg = state.design.bg;
+  if (bg.id === 'motion') bg.id = 'dusk';
+  delete bg.wall; pruneImages(); showBackground(); changed();
+};
+function speedOptions(period, wall = false) {
+  const speeds = wall ? [500,333,250,200] : [500,333,250,200,167,125,100];
+  if (!speeds.includes(period)) speeds.push(period);
+  return speeds.sort((a,b) => b-a).map(ms =>
+    `<option value="${ms}" ${ms === period ? 'selected' : ''}>${+(1000/ms).toFixed(1)} 帧/秒</option>`).join('');
+}
 function showBackground() {
   const bg = state.design.bg;
+  const moving = bg.id === 'motion', custom = moving && !bg.wall.preset;
+  browseWall(moving);
+  for (const btn of document.querySelectorAll('[data-wall]')) btn.setAttribute('aria-pressed', moving && btn.dataset.wall === bg.wall.preset);
+  $('#clearWall').hidden = !bg.wall; $('#exportWall').hidden = !moving;
+  $('#reuseWall').hidden = moving || !bg.wall;
+  if (bg.wall) $('#reuseWall').textContent = '恢复' + (WALL_PRESETS[bg.wall.preset] || '我的动图');
+  $('#wallEdit').hidden = !custom;
+  if (custom) showFrames(true, bg.wall);
+  else { $('#wallEdit').onclick = null; $('#wallEdit').replaceChildren(); }
+  $('#wallSettings').hidden = !moving;
+  if (moving) {
+    $('#wallMode').value = bg.wall.loop ? 'loop' : 'once';
+    $('#wallSpeed').innerHTML = speedOptions(bg.wall.period,true);
+  }
   for (const btn of $('#presets').children) btn.setAttribute('aria-pressed', btn.dataset.bg === bg.id);
   $('#gradient').setAttribute('aria-pressed', bg.id === 'gradient');
   $('#uploadBg').setAttribute('aria-pressed', bg.id === 'photo');
-  $('#bgName').textContent = PRESETS[bg.id] || (bg.id === 'photo' ? '我的照片' : '自定义配色');
+  $('#bgName').textContent = moving ? WALL_PRESETS[bg.wall.preset] || `我的动图 · ${bg.wall.frames.length} 帧` :
+    PRESETS[bg.id] || (bg.id === 'photo' ? '我的照片' : '自定义配色');
+  $('#exportBg').lastChild.textContent = moving ? '保存背景首帧' : '保存背景图';
   $('#photoTools').hidden = !bg.photo; $('#reusePhoto').hidden = bg.id === 'photo';
-  $('#paint').hidden = bg.id !== 'gradient'; $('#crop').hidden = bg.id !== 'photo';
+  $('#paint').hidden = bg.id !== 'gradient'; $('#crop').hidden = bg.id !== 'photo' && !custom;
   for (const input of document.querySelectorAll('#wall input')) {
-    input.value = bg[input.id];
+    input.value = (custom && input.closest('#crop') ? bg.wall : bg)[input.id];
     if (input.type === 'range') input.nextElementSibling.textContent = input.value + '%';
   }
 }
 $('#wall').oninput = e => {
-  const input = e.target;
-  state.design.bg[input.id] = input.type === 'range' ? +input.value : input.value;
-  showBackground(); changed(true);
+  const input = e.target, bg = state.design.bg;
+  if (input.id === 'wallMode') { bg.wall.loop = input.value === 'loop'; changed(); return; }
+  if (input.id === 'wallSpeed') { bg.wall.period = +input.value; changed(); return; }
+  const target = bg.id === 'motion' && input.closest('#crop') ? bg.wall : bg;
+  target[input.id] = input.type === 'range' ? +input.value : input.value;
+  if (input.type === 'range') input.nextElementSibling.textContent = input.value + '%';
+  changed(true);
 };
 $('#gradient').onclick = () => { state.design.bg.id = 'gradient'; showBackground(); changed(); };
 $('#reusePhoto').onclick = () => { state.design.bg.id = 'photo'; showBackground(); changed(); };
@@ -317,21 +437,30 @@ function pickPicture(target) {
 }
 $('#uploadBg').onclick = () => pickPicture('photo');
 $('#addImage').onclick = () => pickPicture('sticker');
+$('#picture').oncancel = () => { imageTarget = null; };
 $('#picture').onchange = async e => {
   const file = e.target.files[0], target = imageTarget, photo = target === 'photo';
-  const owner = state, badge = layer(selected);
-  e.target.value = '';
+  const owner = state, item = layer(selected);
+  imageTarget = null; e.target.value = '';
   if (!file) return;
   const url = URL.createObjectURL(file);
   try {
     if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 24*1024*1024) throw new Error('请选择 24 MB 以内的 PNG、JPG 或 WebP 图片');
     const img = await loadImage(url);
+    if ((typeof target === 'function' || target === 'person') && Math.max(img.width,img.height) > 4096) {
+      throw new Error('原图分辨率过高，请缩小后再导入');
+    }
+    if (typeof target === 'function') { await target(img); return; }
+    if (target === 'person') {
+      if (layer(selected) === item && item?.kind === 'motion') await useStill(item,img);
+      return;
+    }
     const scale = Math.min(1, (photo ? 1200 : 336) / Math.max(img.width, img.height));
     const c = canvas(img.width * scale, img.height * scale);
     ctxOf(c).drawImage(img, 0, 0, c.width, c.height);
     const data = c.toDataURL(photo ? 'image/jpeg' : 'image/png', .9);
     const reduced = await loadImage(data);
-    if (state !== owner || (target === 'icon' && layer(selected) !== badge)) return;
+    if (state !== owner || (target === 'icon' && layer(selected) !== item)) return;
     if (photo) {
       Object.assign(state.design.bg, { id: 'photo', photo: data, zoom: 100, panX: 50, panY: 50 });
       images.set(data, reduced); showBackground(); changed();
@@ -346,7 +475,7 @@ $('#picture').onchange = async e => {
   finally { URL.revokeObjectURL(url); }
 };
 function pruneImages() {
-  const used = new Set(state.design.decor.flatMap(imageSources));
+  const used = new Set([...state.design.decor.flatMap(imageSources), ...(state.design.bg.wall?.frames || [])]);
   for (const src of images.keys()) {
     if (src !== state.design.bg.photo && !used.has(src)) images.delete(src);
   }
@@ -402,34 +531,153 @@ $('#addMotion').onclick = () => {
   $('#motionChoices [aria-pressed=true]')?.focus({preventScroll:true});
 };
 function motionFields(o) {
-  const speeds = [...new Set([500,333,250,200,167,125,100,o.period])].sort((a,b) => b-a);
+  const single = o.frames.length === 1, sequence = o.frames.length > 1;
   return `<div id="motionChoices" class="trio">${Object.entries(Motion.presets).map(([key,name]) =>
     `<button class="effect" data-effect="${key}" aria-pressed="${o.preset === key}"><span>${name}</span></button>`).join('')}</div>
-    <button id="loadMotion" aria-describedby="motionInfo">${icon('upload')}${o.preset ? '导入动图或图片序列' : '更换动图（' + o.frames.length + ' 帧）'}</button>
-    <p class="muted" id="motionInfo">${o.preset ? '选一张 GIF 或动态 WebP，或多选 2–16 张同尺寸图片。图片按文件名排序，动图最多保留 16 帧。' : '点选下方画面暂停查看，表盘封面使用第一帧。'}</p>
-    ${o.preset ? '' : '<div id="frameStrip"></div>'}
+    <div class="pair" id="motionUploads"><button id="loadPerson">${icon('photo')}单图做动作</button>
+      <button id="loadMotion" aria-describedby="motionInfo">${icon('upload')}导入动图</button></div>
+    <p class="muted" id="motionInfo">${single ? '推荐透明人物图。动作会带动整张图片，拆成帧后可逐张调整。' :
+      '可导入 GIF、动态 WebP，或按文件名排序的 2–16 张同尺寸图片。'}</p>
+    <div class="poseLine"><label for="pose">动作</label><select id="pose" data-prop="pose">${Object.entries(Motion.poses)
+      .filter(([key]) => !single || key !== 'natural').map(([key,label]) => `<option value="${key}" ${key === o.pose ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <label class="choice"><input type="checkbox" id="flip" data-prop="flip" ${o.flip?'checked':''}>左右翻转</label></div>
+    ${sequence ? '<div class="frameEdit" id="frameEdit"></div>' :
+      '<button class="plain" id="splitPose">拆成 12 帧编辑</button>'}
     <div class="pair" id="motionSettings">
       <label class="field" for="motionMode">手环播放<select id="motionMode" data-prop="loop"><option value="once">亮屏播一次</option><option value="loop" ${o.loop?'selected':''}>亮屏时循环</option></select></label>
-      <label class="field" for="motionSpeed">播放速度<select id="motionSpeed" data-prop="period">${speeds.map(ms =>
-        `<option value="${ms}" ${ms === o.period ? 'selected' : ''}>${+(1000/ms).toFixed(1)} 帧/秒</option>`).join('')}</select></label>
+      <label class="field" for="motionSpeed">播放速度<select id="motionSpeed" data-prop="period">${speedOptions(o.period)}</select></label>
     </div>`;
 }
 function replaceMotion(item) {
   state.design.decor[Number(selected.slice(6))] = item;
   pruneImages(); changed(); renderLayers(); showProperties();
 }
+function frameButton(src) {
+  const btn = document.createElement('button'), img = images.get(src);
+  const scale = Math.min(1,120/Math.max(img.width,img.height));
+  const thumb = canvas(img.width*scale, img.height*scale);
+  ctxOf(thumb).drawImage(img,0,0,thumb.width,thumb.height); btn.append(thumb);
+  return btn;
+}
+// 两种图层共用帧编辑器。只在更换素材时重建，调整顺序保留缩略图和键盘焦点。
+function showFrames(wall, item) {
+  const root = $(wall ? '#wallEdit' : '#frameEdit');
+  root.innerHTML = `<div class="line"><span>点帧暂停编辑 · 首帧作封面</span><span class="frameNumber"></span></div>
+    <div class="frameStrip"></div><div class="frameTools">${Object.entries({prev:'前移',next:'后移',copy:'复制',insert:'补帧',remove:'删除'})
+      .map(([key,label]) => `<button data-edit="${key}" class="${key === 'remove'?'danger':''}">${label}</button>`).join('')}</div>`;
+  const strip = root.querySelector('.frameStrip');
+  strip.append(...item.frames.map(frameButton));
+  syncFrames(wall);
+  root.onclick = e => {
+    const button = e.target.closest('button');
+    if (!button || button.getAttribute('aria-disabled') === 'true' || (wall ? wallPlaying : playing)?.item !== item) return;
+    if (button.dataset.edit === 'insert') {
+      const before = item.frames, index = wall ? wallFrame : frame;
+      pickPicture(async img => {
+        // 局部贴纸透明留边，背景居中铺满。补帧不拉伸或改变原有帧的尺寸。
+        const first = images.get(before[0]);
+        if (!first) return;
+        const scale = (wall ? Math.max : Math.min)(first.width/img.width,first.height/img.height);
+        const w = img.width*scale, h = img.height*scale;
+        const tile = canvas(first.width,first.height);
+        ctxOf(tile).drawImage(img,(tile.width-w)/2,(tile.height-h)/2,w,h);
+        const src = tile.toDataURL(wall ? 'image/jpeg' : 'image/png',.87), reduced = await loadImage(src);
+        if (before === item.frames && (wall ? wallFrame : frame) === index) editFrame(wall,item,button,src,reduced);
+      });
+    } else if (button.dataset.edit) editFrame(wall,item,button);
+    else {
+      selectFrame(wall, +button.dataset.frame);
+      paintPreviewFrame(); scheduleMotion();
+    }
+  };
+}
+function selectFrame(wall, index) {
+  paused = true;
+  if (wall) { wallDone = false; wallFrame = index; }
+  else { motionDone = false; frame = index; }
+}
+function syncFrames(wall) {
+  const root = $(wall ? '#wallEdit' : '#frameEdit'), strip = root?.querySelector('.frameStrip');
+  if (!strip) return;
+  const n = strip.children.length, index = wall ? wallFrame : frame, max = wall ? Motion.wallLimit : Motion.maxFrames;
+  const active = paused && (wall ? wallPlaying : playing);
+  root.querySelector('.frameNumber').textContent = active ? `${index+1} / ${n}` : `${n} 帧`;
+  for (const [i,btn] of [...strip.children].entries()) {
+    btn.dataset.frame = i; btn.setAttribute('aria-label', `暂停并预览${wall?'背景':'贴纸'}第 ${i+1} 帧`);
+    if (active && index === i) btn.setAttribute('aria-current','true'); else btn.removeAttribute('aria-current');
+  }
+  const blocked = {prev:index === 0, next:index === n-1, copy:n >= max, insert:n >= max, remove:n <= 2};
+  for (const btn of root.querySelectorAll('[data-edit]')) btn.setAttribute('aria-disabled', !active || blocked[btn.dataset.edit]);
+}
+function editFrame(wall, item, button, src, img) {
+  if (!button.isConnected || !paused || (wall ? wallPlaying : playing)?.item !== item || button.getAttribute('aria-disabled') === 'true') return;
+  const strip = button.closest('.frameEdit').querySelector('.frameStrip'), action = button.dataset.edit;
+  const index = wall ? wallFrame : frame, frames = [...item.frames], node = strip.children[index];
+  let next = index;
+  if (action === 'remove') {
+    frames.splice(index,1); next = Math.min(index,frames.length-1);
+  } else if (action === 'copy' || action === 'insert') {
+    next++; frames.splice(next,0,src || frames[index]);
+  } else {
+    next += action === 'prev' ? -1 : 1;
+    frames.splice(next,0,frames.splice(index,1)[0]);
+  }
+  try { (wall ? Motion.validateWall : Motion.validate)({...item, frames}); }
+  catch (err) { tell(err.message,true); return; }
+  if (img) images.set(src,img);
+  if (action === 'remove') node.remove();
+  else if (action === 'copy' || action === 'insert') node.after(frameButton(frames[next]));
+  else {
+    const before = action === 'prev' ? node.previousElementSibling : node.nextElementSibling.nextElementSibling;
+    if (strip.moveBefore) strip.moveBefore(node, before); else strip.insertBefore(node, before);
+  }
+  item.frames = frames; selectFrame(wall,next);
+  pruneImages(); changed(); scheduleMotion();
+  if (wall) $('#bgName').textContent = `我的动图 · ${frames.length} 帧`; else renderLayers();
+  $('#moved').textContent = `${wall?'背景':'贴纸'}已${button.textContent}，当前第 ${next+1} 帧，共 ${frames.length} 帧`;
+}
+async function useStill(item, img) {
+  try {
+    if (state.design.decor.some(o => o.kind === 'motion' && o !== item)) throw new Error('已有动图贴纸，请先移除它再转换图片');
+    const scale = Math.min(1,Motion.maxSide/Math.max(img.width,img.height));
+    const tile = canvas(img.width*scale,img.height*scale);
+    ctxOf(tile).drawImage(img,0,0,tile.width,tile.height);
+    const src = tile.toDataURL('image/png'), reduced = await loadImage(src);
+    if (layer(selected) !== item) return;
+    const motion = { ...Motion.create(), x:item.x, y:item.y, size:Math.min(item.size,Motion.maxSide),
+      preset:'', frames:[src], pose:'breathe' };
+    if (item.kind === 'motion') { motion.period = item.period; motion.loop = item.loop; }
+    Motion.validate(motion); images.set(src,reduced); replaceMotion(motion);
+    $('#pose').focus({preventScroll:true});
+  } catch (err) { tell(err.message,true); }
+}
+async function splitPose(item) {
+  try {
+    // 直接取手环大小的透明图层，拆帧不会丢掉小图的亚像素动作，也不带背景或时间。
+    if (playing?.item !== item) throw new Error('请先恢复表盘预览');
+    const frames = Array.from({length:playing.data.count}, (_,i) => playing.frame(i).toDataURL('image/png'));
+    const motion = {...item, frames, preset:'', pose:'natural', flip:false};
+    Motion.validate(motion);
+    const loaded = await decodeImages(frames);
+    if (layer(selected) !== item) return;
+    loaded.forEach((img,src) => images.set(src,img));
+    replaceMotion(motion); paused = true; scheduleMotion();
+    $('#frameEdit .frameStrip button').focus({preventScroll:true});
+    $('#moved').textContent = '已拆成 12 帧，选中第 1 帧';
+  } catch (err) { tell(err.message,true); }
+}
 $('#motionFile').onchange = async e => {
   const files = [...e.target.files], item = layer(selected), button = $('#loadMotion');
   e.target.value = '';
   if (!files.length || item?.kind !== 'motion') return;
-  const label = [...button.childNodes];
+  const label = [...button.childNodes], oldFrames = item.frames;
   button.disabled = true; button.textContent = '正在拆分动图…';
   try {
     const { frames, period, originalCount } = await Motion.read(files);
-    const source = { frames, period, preset:'' };
+    const source = { frames, period, preset:'', pose:'natural', flip:false };
     Motion.validate({ ...item, ...source });
     const loaded = await decodeImages(frames);
-    if (layer(selected) !== item || button !== $('#loadMotion')) return;
+    if (layer(selected) !== item || item.frames !== oldFrames || button !== $('#loadMotion')) return;
     loaded.forEach((img, src) => images.set(src, img));
     replaceMotion({ ...item, ...source });
     $('#loadMotion').focus({preventScroll:true});
@@ -445,7 +693,7 @@ function showProperties() {
   $('#inspector').hidden = !selected; $('#catalog').hidden = !!selected;
   $('#semester').hidden = !['week', 'cards'].includes(selected) && layer(selected)?.source !== 'week';
   $('#classes').hidden = selected !== 'cards';
-  if (!selected) return;
+  if (!selected) { pane.replaceChildren(); return; }
   const o = layer(selected), kind = builtins[selected] ? selected : o.kind;
   const title = builtins[selected] ? layerName(selected) : { text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸' }[kind];
   const range = (label, key, low, high) => `<label class="range">${label}<input type="range" data-prop="${key}" min="${low}" max="${high}" value="${o[key]}"><output>${o[key]}</output></label>`;
@@ -457,21 +705,16 @@ function showProperties() {
       </select></label><label class="field">时间格式<select data-prop="twelve"><option value="24">24 小时制</option><option value="12" ${o.twelve?'selected':''}>12 小时制</option></select></label></div>` : ''}
     ${kind === 'badge' ? Badge.fields(o) : ''}
     ${kind === 'motion' ? motionFields(o) : ''}
+    ${kind === 'image' ? '<button id="animateImage">把图片变成动图</button>' : ''}
     ${kind === 'text' ? `<label class="field">文字内容<input id="caption" data-prop="text" maxlength="48" value="${esc(o.text)}"></label>` : ''}
     ${kind === 'date' ? `<label class="choice"><input type="checkbox" data-prop="short" ${o.short ? '' : 'checked'}>显示年份和时段</label>` : ''}
     ${sizes[kind] ? range(kind === 'motion' ? '动图大小' : kind === 'image' ? '图片大小' : kind === 'badge' ? '组件宽度' : '字号', 'size', sizes[kind][0], max) : ''}
     ${['clock','date','week','text','badge'].includes(kind) ? `<label class="choice"><input type="color" data-prop="color" value="${o.color}">文字颜色</label>` : ''}
     ${b ? range('左右位置','x',b.minX,b.maxX) + range('上下位置','y',b.minY,b.maxY) + '<button class="plain" id="center">水平居中</button>' : ''}
-    ${kind === 'motion' ? '<p class="motionNote">实验功能 · 每张表盘限一个动图。循环播放可能更耗电，实际效果请在手环上确认。</p>' : ''}`;
+    ${kind === 'motion' ? '<p class="motionNote">实验功能 · 每张表盘限一个动图贴纸，可与动态背景叠加。循环播放可能更耗电。</p>' : ''}`;
   if (kind === 'motion') {
     for (const btn of pane.querySelectorAll('[data-effect]')) btn.prepend(effectThumb(btn.dataset.effect));
-    o.frames.forEach((src, i) => {
-      const btn = document.createElement('button'), img = images.get(src);
-      btn.dataset.frame = i; btn.setAttribute('aria-label', `暂停并预览第 ${i+1} 帧`);
-      if (paused && playing && frame === i) btn.setAttribute('aria-current', 'true');
-      const thumb = canvas(img.width, img.height);
-      ctxOf(thumb).drawImage(img,0,0); btn.append(thumb); $('#frameStrip').append(btn);
-    });
+    if ($('#frameEdit')) showFrames(false,o);
   }
 }
 function syncPosition() {
@@ -486,6 +729,10 @@ function syncPosition() {
 }
 $('#properties').oninput = e => {
   const el = e.target, prop = el.dataset.prop, o = layer(selected);
+  if (prop === 'pose' || prop === 'flip') {
+    replaceMotion({...o, [prop]:prop === 'flip' ? el.checked : el.value});
+    $(`[data-prop="${prop}"]`).focus({preventScroll:true}); return;
+  }
   if (prop === 'on') { o.on = el.checked; renderLayers(); }
   else if (prop === 'loop') o.loop = el.value === 'loop';
   else if (prop === 'period') o.period = +el.value;
@@ -506,15 +753,14 @@ $('#properties').oninput = e => {
 };
 $('#properties').onclick = e => {
   const effect = e.target.closest('[data-effect]');
-  const tile = e.target.closest('[data-frame]');
-  if (tile && playing) {
-    paused = true; frame = +tile.dataset.frame;
-    playing.paint(ctxOf($('#pv')),frame); scheduleMotion();
-  } else if (effect) {
+  if (effect) {
     const preset = effect.dataset.effect;
-    replaceMotion({ ...layer(selected), preset, frames:[] });
+    replaceMotion({ ...layer(selected), preset, frames:[], pose:'natural', flip:false });
     $(`[data-effect="${preset}"]`).focus({preventScroll:true});
   } else if (e.target.closest('#loadMotion')) $('#motionFile').click();
+  else if (e.target.closest('#loadPerson')) pickPicture('person');
+  else if (e.target.id === 'animateImage') useStill(layer(selected), images.get(layer(selected).data));
+  else if (e.target.id === 'splitPose') splitPose(layer(selected));
   else if (e.target.id === 'badgeImage') pickPicture('icon');
   else if (e.target.id === 'clearBadgeImage') {
     layer(selected).data = ''; pruneImages(); changed(); showProperties();
@@ -678,7 +924,7 @@ $('#partFile').onchange = async e => {
       const loaded = await decodeImages(imageSources(item));
       if (state !== owner) return;
       if (state.design.decor.length >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
-      if (kind === 'motion' && state.design.decor.some(o => o.kind === 'motion')) throw new Error('每张表盘只能添加一个动图，请先移除原动图');
+      if (kind === 'motion' && state.design.decor.some(o => o.kind === 'motion')) throw new Error('每张表盘只能添加一个动图贴纸，请先移除原动图');
       loaded.forEach((img, src) => images.set(src, img));
       addDecor(item);
     }
