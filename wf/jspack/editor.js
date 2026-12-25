@@ -18,29 +18,37 @@ let state = initial(), selected = '', boxes = {}, drag, messageTimer, saveTimer;
 let blockedSave = false;
 // 只在本次编辑期间保留撤销记录。大照片按总体积限制，避免多次编辑耗尽手机内存。
 const past = [], future = [];
+// customN 只是绘制顺序。用只在本次编辑中有效的标识跟随原组件，JSON 和表盘里都不写入。
+const layerId = Symbol('layer');
 let latest, invalidEdit = false;
 function historyButtons() {
   $('#undo').disabled = !past.length && !saveTimer && !invalidEdit;
   $('#redo').disabled = !future.length || !!saveTimer || invalidEdit;
 }
 function checkpoint(raw) {
-  if (latest === raw) return;
+  if (latest?.raw === raw) {
+    // 撤销、重做或重新导入相同的工程时，对象已由 JSON 重新创建。
+    state.design.decor.forEach((item,i) => { item[layerId] = latest.ids[i]; });
+    return;
+  }
   if (latest) past.push(latest);
-  latest = raw; future.length = 0;
-  while (past.length > 18 || (past.length > 1 && past.reduce((n, s) => n + s.length, 0) > 8000000)) past.shift();
+  latest = { raw, ids: state.design.decor.map(o => o[layerId] ??= Symbol()) };
+  future.length = 0;
+  while (past.length > 18 || (past.length > 1 && past.reduce((n, s) => n + s.raw.length, 0) > 8000000)) past.shift();
 }
 async function travel(from, to) {
   if (saveTimer) persist();
   if (!from.length && !invalidEdit) return;
   // 未填完的表单没有进历史。第一次撤销只丢弃本次无效输入，不多退一步。
-  const raw = invalidEdit ? latest : from[from.length-1], previous = selected;
-  const wasBlocked = blockedSave;
+  const snapshot = invalidEdit ? latest : from[from.length-1], previous = selected;
+  const wasBlocked = blockedSave, id = layer(previous)?.[layerId];
   document.body.inert = true;
   try {
-    await restore(raw);
+    await restore(snapshot.raw);
     blockedSave = wasBlocked;
     if (!invalidEdit) { to.push(latest); latest = from.pop(); }
-    if (layer(previous)) selected = previous;
+    if (builtins[previous]) selected = previous;
+    else if (snapshot.ids.includes(id)) selected = 'custom' + snapshot.ids.indexOf(id);
     refresh(); persist(); $('#msg').textContent = '';
   } catch (err) { tell(err.message, true); }
   finally { document.body.inert = false; }
@@ -114,6 +122,7 @@ function checkDesign(d) {
   if (d.decor.filter(o => o?.kind === 'motion').length > 1) throw new Error('每张表盘只能添加一个动图贴纸');
   function check(k, o) {
     requireValid(o && integer(o.x, 0, W) && integer(o.y, 0, H));
+    requireValid((o.on === undefined || typeof o.on === 'boolean') && (o.locked === undefined || typeof o.locked === 'boolean'));
     if (k !== 'cards') requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || k === 'motion' || color(o.color)));
   }
   for (const k of Object.keys(builtins)) { check(k, d[k]); requireValid(typeof d[k].on === 'boolean'); }
@@ -228,7 +237,7 @@ function draw() {
   // 输入中的不完整周次等保留上一帧，但不允许继续操作已经失效的组件。
   try { validateActive(state); } catch {
     previewMotion();
-    boxes = {}; drag = null; area.replaceChildren();
+    boxes = {}; drag = null; area.classList.remove('snapX', 'snapY'); area.replaceChildren();
     live.textContent = '预览已暂停'; live.classList.add('paused');
     $('#curWeek').textContent = '';
     return;
@@ -247,7 +256,9 @@ function draw() {
       el = document.createElement('button'); el.className = 'handle'; el.dataset.key = key;
       area.appendChild(el);
     }
-    el.setAttribute('aria-label', `${layerName(key)}，点按编辑，方向键移动`);
+    const locked = !!layer(key).locked;
+    el.setAttribute('aria-label', `${layerName(key)}，点按编辑，${locked ? '位置已锁定' : '方向键移动'}`);
+    el.classList.toggle('locked', locked);
     el.classList.toggle('selected', !$('#widgets').hidden && selected === key);
     Object.assign(el.style, { left: `${100*b.x/W}%`, top: `${100*b.y/H}%`, width: `${100*b.width/W}%`,
       height: `${100*b.height/H}%`, zIndex: layer(key).kind === 'motion' ? 8 : key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
@@ -290,6 +301,7 @@ $('#toggleTemplates').onclick = () => {
     btn.onclick = () => {
       const d = template(id); d.decor = state.design.decor;
       d.bg = { ...state.design.bg, id:d.bg.id, dim:0 };
+      for (const key of Object.keys(builtins)) if (state.design[key].locked) d[key] = state.design[key];
       state.design = d; selected = ''; refresh(); persist();
       if (id === 'study') selectLayer('cards');
     };
@@ -482,17 +494,62 @@ function pruneImages() {
 }
 
 // 组件列表、属性面板与画布共用同一组选中对象。
+function syncRow(row, key) {
+  const item = layer(key), lock = row.querySelector('[data-lock]'), toggle = row.querySelector('input');
+  row.querySelector('[data-layer]').dataset.layer = key;
+  row.classList.toggle('off', item.on === false);
+  toggle.dataset.toggle = key; toggle.checked = item.on !== false;
+  lock.dataset.lock = key; lock.setAttribute('aria-pressed', !!item.locked);
+  lock.title = item.locked ? '解锁位置' : '锁定位置';
+  lock.innerHTML = icon(item.locked ? 'lockIcon' : 'unlockIcon');
+  for (const btn of row.querySelectorAll('[data-shift]')) {
+    btn.setAttribute('aria-disabled', !(btn.dataset.shift === 'up' ? row.previousElementSibling : row.nextElementSibling));
+  }
+}
 function renderLayers() {
-  $('#addMotion').hidden = state.design.decor.some(item => item.kind === 'motion');
-  const keys = [...Object.keys(builtins), ...state.design.decor.map((_, i) => 'custom' + i)];
-  $('#layers').innerHTML = keys.map(key => {
+  const list = $('#layers'), decor = state.design.decor, motion = decor.findIndex(o => o.kind === 'motion');
+  $('#addMotion').hidden = motion !== -1;
+  function row(key, orderable = false) {
     const item = layer(key), name = esc(layerName(key));
     const symbol = builtins[key] ? builtins[key][1] : { text: 'type', image: 'photo', badge: 'layersIcon', motion: 'motionIcon' }[item.kind];
-    return `<div class="layer ${selected === key ? 'active' : ''}">
-      <button data-layer="${key}" aria-pressed="${selected === key}">${icon(symbol)}<span>${name}</span></button>
-      ${builtins[key] ? `<label><input type="checkbox" data-toggle="${key}" aria-label="显示${name}" ${item.on ? 'checked' : ''}></label>` : ''}
+    return `<div class="layer">
+      <button data-layer="${key}" class="${orderable ? 'orderableLabel' : ''}" title="编辑${name}">${icon(symbol)}<span>${name}</span></button>
+      ${orderable ? `<button data-shift="up" title="上移一层" aria-label="上移${name}">${icon('raiseIcon')}</button>
+        <button data-shift="down" title="下移一层" aria-label="下移${name}">${icon('lowerIcon')}</button>` : ''}
+      <button data-lock="${key}" aria-label="锁定${name}的位置"></button>
+      <label><input type="checkbox" data-toggle="${key}" aria-label="显示${name}"></label>
     </div>`;
-  }).join('');
+  }
+  // 实时读数、动图、静态装饰分层绘制。只给真正能互换层级的装饰提供上下移。
+  const art = decor.map((_, i) => i).filter(i => i !== motion).reverse();
+  list.innerHTML = Object.keys(builtins).map(key => row(key)).join('') + (decor.length ? `
+    <div class="line layerHeading"><h3>自制组件</h3><small>${decor.length} / ${MAX_DECOR}</small></div>
+    ${art.length > 1 ? '<p class="muted layerHelp">用箭头调整前后，实时读数始终在最前。</p>' : ''}
+    ${motion === -1 ? '' : row('custom' + motion)}
+    <div id="artLayers">${art.map(i => row('custom' + i, art.length > 1)).join('')}</div>` : '');
+  for (const btn of list.querySelectorAll('[data-layer]')) {
+    const key = btn.dataset.layer, item = layer(key);
+    syncRow(btn.parentElement, key);
+    if (!builtins[key] && item.kind === 'image') {
+      const img = images.get(item.data), scale = 60 / Math.max(img.width,img.height);
+      const thumb = canvas(img.width*scale, img.height*scale);
+      ctxOf(thumb).drawImage(img,0,0,thumb.width,thumb.height); thumb.setAttribute('aria-hidden', 'true');
+      btn.querySelector('svg').replaceWith(thumb);
+    }
+  }
+}
+function shiftLayer(btn) {
+  const row = btn.closest('.layer'), list = row.parentElement, up = btn.dataset.shift === 'up';
+  const other = up ? row.previousElementSibling : row.nextElementSibling;
+  if (!other) return;
+  const key = row.querySelector('[data-layer]').dataset.layer, target = other.querySelector('[data-layer]').dataset.layer;
+  const i = Number(key.slice(6)), j = Number(target.slice(6)), decor = state.design.decor;
+  [decor[i], decor[j]] = [decor[j], decor[i]];
+  const before = up ? other : other.nextElementSibling;
+  if (list.moveBefore) list.moveBefore(row, before); else list.insertBefore(row, before);
+  syncRow(row, target); syncRow(other, key);
+  changed(); btn.focus({preventScroll:true}); row.scrollIntoView({block:'nearest'});
+  $('#moved').textContent = `${layerName(target)}已${up ? '上移' : '下移'}，从前往后第 ${[...list.children].indexOf(row)+1} 层`;
 }
 function selectLayer(key) {
   selected = key; switchTab('widgets'); renderLayers(); showProperties();
@@ -501,13 +558,19 @@ function selectLayer(key) {
   }
 }
 $('#layers').onclick = e => {
-  const btn = e.target.closest('[data-layer]');
-  if (btn) selectLayer(btn.dataset.layer);
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.layer) selectLayer(btn.dataset.layer);
+  else if (btn.dataset.shift) shiftLayer(btn);
+  else if (btn.dataset.lock) {
+    const key = btn.dataset.lock, item = layer(key);
+    item.locked = !item.locked; syncRow(btn.closest('.layer'), key); changed();
+  }
 };
 $('#layers').onchange = e => {
   const key = e.target.dataset.toggle;
   layer(key).on = e.target.checked;
-  changed();
+  syncRow(e.target.closest('.layer'), key); changed();
   if (key === 'cards' && e.target.checked) selectLayer(key);
 };
 function addDecor(item) {
@@ -549,6 +612,7 @@ function motionFields(o) {
     </div>`;
 }
 function replaceMotion(item) {
+  item[layerId] = layer(selected)[layerId];
   state.design.decor[Number(selected.slice(6))] = item;
   pruneImages(); changed(); renderLayers(); showProperties();
 }
@@ -644,11 +708,11 @@ async function useStill(item, img) {
     ctxOf(tile).drawImage(img,0,0,tile.width,tile.height);
     const src = tile.toDataURL('image/png'), reduced = await loadImage(src);
     if (layer(selected) !== item) return;
-    const motion = { ...Motion.create(), x:item.x, y:item.y, size:Math.min(item.size,Motion.maxSide),
+    const motion = { ...Motion.create(), x:item.x, y:item.y, on:item.on, locked:item.locked, size:Math.min(item.size,Motion.maxSide),
       preset:'', frames:[src], pose:'breathe' };
     if (item.kind === 'motion') { motion.period = item.period; motion.loop = item.loop; }
     Motion.validate(motion); images.set(src,reduced); replaceMotion(motion);
-    $('#pose').focus({preventScroll:true});
+    $('#pose')?.focus({preventScroll:true});
   } catch (err) { tell(err.message,true); }
 }
 async function splitPose(item) {
@@ -688,6 +752,8 @@ $('#motionFile').onchange = async e => {
     if (button === $('#loadMotion')) { button.disabled = false; button.replaceChildren(...label); }
   }
 };
+const alignments = { minX:'靠左', centerX:'水平居中', maxX:'靠右', minY:'靠上', centerY:'垂直居中', maxY:'靠下' };
+function centerY(b) { return Math.round((H - b.height) / 2); }
 function showProperties() {
   const pane = $('#properties'), b = boxes[selected];
   $('#inspector').hidden = !selected; $('#catalog').hidden = !!selected;
@@ -698,19 +764,28 @@ function showProperties() {
   const title = builtins[selected] ? layerName(selected) : { text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸' }[kind];
   const range = (label, key, low, high) => `<label class="range">${label}<input type="range" data-prop="${key}" min="${low}" max="${high}" value="${o[key]}"><output>${o[key]}</output></label>`;
   const max = kind === 'date' && !o.short ? 24 : sizes[kind]?.[1];
-  pane.innerHTML = `<div class="line"><h3>${title}</h3>${builtins[selected] ? `<label class="choice"><input type="checkbox" data-prop="on" ${o.on ? 'checked' : ''}>显示在表盘上</label>` : '<button class="plain danger" id="delDecor">移除组件</button>'}</div>
+  const full = state.design.decor.length >= MAX_DECOR;
+  pane.innerHTML = `<div class="line layerTitle"><h3>${title}</h3>
+      ${!builtins[selected] && kind !== 'motion' ? `<button class="plain" id="copyDecor" ${full ? 'disabled title="最多添加 6 个自制组件"' : ''}>${icon('copyIcon')}复制</button>` : ''}
+      ${builtins[selected] ? '' : '<button class="plain danger" id="delDecor">移除组件</button>'}</div>
+    <div class="layerChoices"><label class="choice"><input type="checkbox" data-prop="on" ${o.on !== false ? 'checked' : ''}>显示在表盘上</label>
+      <label class="choice"><input type="checkbox" data-prop="locked" ${o.locked ? 'checked' : ''}>锁定位置</label></div>
+    ${full && !builtins[selected] && kind !== 'motion' ? '<p class="muted">已用满 6 个自制组件，移除一个后可继续复制。</p>' : ''}
     ${kind === 'clock' ? `<p class="muted">手环按北京时间显示，表盘唤醒时和每分钟刷新。</p>
       <div class="pair"><label class="field">数字样式<select data-prop="face">
         <option value="bold" ${o.face==='bold'?'selected':''}>粗体</option><option value="light" ${o.face==='light'?'selected':''}>常规</option><option value="serif" ${o.face==='serif'?'selected':''}>衬线</option>
       </select></label><label class="field">时间格式<select data-prop="twelve"><option value="24">24 小时制</option><option value="12" ${o.twelve?'selected':''}>12 小时制</option></select></label></div>` : ''}
     ${kind === 'badge' ? Badge.fields(o) : ''}
-    ${kind === 'motion' ? motionFields(o) : ''}
+    ${kind === 'motion' ? (o.on === false ? '<p class="muted">勾选「显示在表盘上」后可预览和编辑动图。</p>' : motionFields(o)) : ''}
     ${kind === 'image' ? '<button id="animateImage">把图片变成动图</button>' : ''}
     ${kind === 'text' ? `<label class="field">文字内容<input id="caption" data-prop="text" maxlength="48" value="${esc(o.text)}"></label>` : ''}
     ${kind === 'date' ? `<label class="choice"><input type="checkbox" data-prop="short" ${o.short ? '' : 'checked'}>显示年份和时段</label>` : ''}
     ${sizes[kind] ? range(kind === 'motion' ? '动图大小' : kind === 'image' ? '图片大小' : kind === 'badge' ? '组件宽度' : '字号', 'size', sizes[kind][0], max) : ''}
     ${['clock','date','week','text','badge'].includes(kind) ? `<label class="choice"><input type="color" data-prop="color" value="${o.color}">文字颜色</label>` : ''}
-    ${b ? range('左右位置','x',b.minX,b.maxX) + range('上下位置','y',b.minY,b.maxY) + '<button class="plain" id="center">水平居中</button>' : ''}
+    ${b ? `<fieldset ${o.locked ? 'disabled' : ''}><legend class="sr">组件位置</legend>
+      ${range('左右位置','x',b.minX,b.maxX)}${range('上下位置','y',b.minY,b.maxY)}
+      <div class="alignTools">${Object.entries(alignments).map(([id,label]) =>
+        `<button data-align="${id}">${icon(id)}${label}</button>`).join('')}</div></fieldset>` : ''}
     ${kind === 'motion' ? '<p class="motionNote">实验功能 · 每张表盘限一个动图贴纸，可与动态背景叠加。循环播放可能更耗电。</p>' : ''}`;
   if (kind === 'motion') {
     for (const btn of pane.querySelectorAll('[data-effect]')) btn.prepend(effectThumb(btn.dataset.effect));
@@ -719,11 +794,10 @@ function showProperties() {
 }
 function syncPosition() {
   const b = boxes[selected];
-  if (!b) return;
   for (const el of document.querySelectorAll('#properties input[type=range]')) {
     const prop = el.dataset.prop;
-    if (prop === 'x') { el.min = b.minX; el.max = b.maxX; }
-    if (prop === 'y') { el.min = b.minY; el.max = b.maxY; }
+    if (b && prop === 'x') { el.min = b.minX; el.max = b.maxX; }
+    if (b && prop === 'y') { el.min = b.minY; el.max = b.maxY; }
     el.value = layer(selected)[prop]; el.nextElementSibling.textContent = el.value;
   }
 }
@@ -733,7 +807,7 @@ $('#properties').oninput = e => {
     replaceMotion({...o, [prop]:prop === 'flip' ? el.checked : el.value});
     $(`[data-prop="${prop}"]`).focus({preventScroll:true}); return;
   }
-  if (prop === 'on') { o.on = el.checked; renderLayers(); }
+  if (prop === 'on' || prop === 'locked') { o[prop] = el.checked; renderLayers(); }
   else if (prop === 'loop') o.loop = el.value === 'loop';
   else if (prop === 'period') o.period = +el.value;
   else if (prop === 'twelve') o.twelve = el.value === '12';
@@ -747,13 +821,24 @@ $('#properties').oninput = e => {
   }
   changed(['text','range','color'].includes(el.type)); syncPosition();
   if (prop === 'text') $(`[data-layer="${selected}"] span`).textContent = layerName(selected);
-  if (['short', 'source', 'on'].includes(prop)) {
+  if (['short', 'source', 'on', 'locked'].includes(prop)) {
     showProperties(); $(`[data-prop="${prop}"]`).focus({preventScroll:true});
   }
 };
 $('#properties').onclick = e => {
-  const effect = e.target.closest('[data-effect]');
-  if (effect) {
+  const effect = e.target.closest('[data-effect]'), align = e.target.closest('[data-align]')?.dataset.align;
+  if (align) {
+    const b = boxes[selected], item = layer(selected);
+    if (!b || item.locked) return;
+    if (align.endsWith('X')) item.x = align === 'centerX' ? W/2 : b[align];
+    else item.y = align === 'centerY' ? centerY(b) : b[align];
+    changed(); syncPosition();
+  } else if (e.target.closest('#copyDecor')) {
+    const item = layer(selected), b = boxes[selected], copy = component(item.kind, item);
+    copy.x += copy.x + 12 > (b?.maxX ?? W) ? -12 : 12;
+    copy.y += copy.y + 20 > (b?.maxY ?? H) ? -20 : 20;
+    addDecor({kind:item.kind, ...copy});
+  } else if (effect) {
     const preset = effect.dataset.effect;
     replaceMotion({ ...layer(selected), preset, frames:[], pose:'natural', flip:false });
     $(`[data-effect="${preset}"]`).focus({preventScroll:true});
@@ -767,33 +852,51 @@ $('#properties').onclick = e => {
   } else if (e.target.id === 'delDecor') {
     state.design.decor.splice(Number(selected.slice(6)), 1); pruneImages(); selected = '';
     refresh(); persist();
-  } else if (e.target.id === 'center') { layer(selected).x = W / 2; changed(); syncPosition(); }
+  }
 };
 $('#resetLayout').onclick = () => {
   const d = state.design, base = defaults();
-  for (const key of Object.keys(builtins)) { d[key].x = base[key].x; d[key].y = base[key].y; }
-  d.decor.forEach((item, i) => { item.x = W/2; item.y = 194 + 32*i; });
-  changed(); syncPosition(); tell('已重置组件位置，保留背景和内容');
+  for (const key of Object.keys(builtins)) {
+    if (d[key].locked || !d[key].on) continue;
+    d[key].x = base[key].x; d[key].y = base[key].y;
+  }
+  d.decor.forEach((item, i) => {
+    if (item.locked || item.on === false) return;
+    item.x = W/2; item.y = 194 + 32*i;
+  });
+  changed(); syncPosition(); tell('已重置位置，跳过锁定和隐藏的组件');
 };
 
 const handles = $('#handles');
 handles.onpointerdown = e => {
   if (e.button !== 0 || !e.isPrimary || !e.target.dataset.key) return;
   const key = e.target.dataset.key, item = layer(key), rect = handles.getBoundingClientRect();
+  if (item.locked) return;
   drag = { id: e.pointerId, key, x: item.x, y: item.y, startX: e.clientX, startY: e.clientY, rect };
   e.target.setPointerCapture(e.pointerId);
   selectLayer(key);
 };
 handles.onpointermove = e => {
   if (!drag || drag.id !== e.pointerId) return;
-  const item = layer(drag.key);
-  item.x = Math.round(drag.x + (e.clientX - drag.startX) * W / drag.rect.width);
-  item.y = Math.round(drag.y + (e.clientY - drag.startY) * H / drag.rect.height);
+  const item = layer(drag.key), b = boxes[drag.key];
+  if (!b || item.locked) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 2) return;
+  drag.moved = true;
+  const x = Math.round(drag.x + (e.clientX - drag.startX) * W / drag.rect.width);
+  const y = Math.round(drag.y + (e.clientY - drag.startY) * H / drag.rect.height);
+  // 仅拖动吸附，滑杆和方向键仍可精调到中心旁的任意一像素。
+  const snapX = Math.abs(x - W/2) <= 5, snapY = Math.abs(y - centerY(b)) <= 5;
+  handles.classList.toggle('snapX', snapX); handles.classList.toggle('snapY', snapY);
+  item.x = snapX ? W/2 : x; item.y = snapY ? centerY(b) : y;
   draw(); syncPosition();
 };
 handles.onlostpointercapture = e => {
   if (!drag || e.pointerId !== drag.id) return;
-  drag = null; persist(); $('#moved').textContent = `${layerName(selected)}位置已更新`;
+  handles.classList.remove('snapX', 'snapY');
+  const { key, x, y } = drag; drag = null;
+  const item = layer(key);
+  if (!item || (item.x === x && item.y === y)) return;
+  persist(); $('#moved').textContent = `${layerName(key)}位置已更新`;
 };
 handles.onclick = e => { if (e.target.dataset.key && ($('#widgets').hidden || selected !== e.target.dataset.key)) selectLayer(e.target.dataset.key); };
 handles.onkeydown = e => {
@@ -801,11 +904,13 @@ handles.onkeydown = e => {
   const delta = {ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
   if (!delta || !key) return;
   e.preventDefault();
+  if (layer(key).locked) return;
   if (selected !== key || $('#widgets').hidden) selectLayer(key);
   const item = layer(key);
   item.x += delta[0]; item.y += delta[1]; changed(true); syncPosition();
   $('#moved').textContent = `${layerName(key)}已移动`;
 };
+handles.onkeyup = e => { if (saveTimer && e.key.startsWith('Arrow')) persist(); };
 
 // 课表是可选组件。用两个节次下拉框表示连堂课，不在键入时猜测一个区间。
 function renderForms() {
@@ -917,6 +1022,8 @@ $('#partFile').onchange = async e => {
     const item = component(kind, raw), design = defaults();
     if (builtins[kind]) {
       design[kind] = item; checkDesign(design);
+      const current = state.design[kind];
+      if (current.locked) Object.assign(item, { x:current.x, y:current.y, locked:true });
       state.design[kind] = { ...item, on:true }; changed(); selectLayer(kind);
     } else {
       item.kind = kind; design.decor = [item]; checkDesign(design);
@@ -963,7 +1070,7 @@ async function start() {
     blockedSave = true;
     warning(`本机草稿无法读取，未覆盖原数据。请用「保存工程」备份。${err.message}`);
   }
-  refresh(); latest = JSON.stringify(state);
+  refresh(); checkpoint(JSON.stringify(state));
   window.addEventListener('pagehide', () => { if (saveTimer) persist(); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) draw(); else if (saveTimer) persist();

@@ -37,6 +37,9 @@ main.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(428px,43%);ga
 .screen{width:88%;aspect-ratio:336/480;position:relative;border-radius:21.5% / 15.05%;overflow:hidden;background:#000}
 #pv{display:block;width:100%;height:auto}#handles{position:absolute;inset:0}.handle{position:absolute;min-height:0;padding:0;cursor:grab;border:0;background:none;touch-action:none;-webkit-user-select:none;user-select:none;border-radius:5px}
 .handle:hover,.handle:active,.handle.selected,.handle:focus-visible{background:#ffffff0a;outline:1.5px dashed white;outline-offset:1px;box-shadow:0 0 0 3px #275be3a6}.handle:active{cursor:grabbing}
+.handle.locked{cursor:pointer;touch-action:auto}.handle.locked.selected{outline-style:solid}
+#handles.snapX::before,#handles.snapY::after{content:"";position:absolute;pointer-events:none;z-index:20;background:#fff;box-shadow:0 0 0 1px #315eeab3}
+#handles.snapX::before{top:0;bottom:0;left:50%;width:1px}#handles.snapY::after{left:0;right:0;top:50%;height:1px}
 .hint{justify-content:center;font-size:.85rem;color:var(--muted);margin-top:18px;gap:7px}.hint svg{width:16px}.res{position:absolute;bottom:19px;right:22px;color:#627087;font-size:.76rem}
 .panel{border:1px solid var(--line);border-radius:var(--radius);background:white;box-shadow:0 3px 8px #293b5905}
 nav,.pair,.trio,.grid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}.grid,.trio{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -52,9 +55,20 @@ nav [aria-pressed=true]{color:var(--blue);font-weight:650}nav [aria-pressed=true
 input,select{background:#fff;border:1px solid #cbd3e0;border-radius:9px;width:100%;min-height:44px;font-size:1rem;padding:6px 9px}
 input[type=color]{width:44px;padding:3px;border-radius:9px;vertical-align:middle}input[type=range]{margin:0;padding:0;min-height:32px}input[type=checkbox]{width:19px;min-height:19px;margin:0;flex:none}
 .field{display:grid;gap:5px;color:#505d74;font-size:.84rem;min-width:0}.field input,.field select{color:var(--ink)}.choice{display:flex;align-items:center;gap:9px;font-size:.88rem;min-height:44px}
-.layer{display:flex;align-items:center;gap:8px;padding:0 14px;min-height:53px;background:var(--soft);border:1px solid transparent;border-radius:11px;margin-top:8px}
-.layer.active{background:var(--tint);border-color:#b5c9ff}.layer button{justify-content:start;flex:1;overflow:hidden;background:none;border:0;padding:0;min-height:48px;text-align:left}.layer button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.layer svg{color:#56657c;margin-right:4px}.layer.active button,.layer.active svg{color:var(--blue)}.layer label{display:grid;place-items:center;min-height:46px;min-width:40px;margin-right:-9px}
+.layer{display:flex;align-items:center;padding:0 4px 0 13px;min-height:53px;background:var(--soft);border:1px solid transparent;border-radius:11px;margin-top:8px}
+.layer button{background:none;border:0;padding:0;min-height:44px}.layer [data-layer]{justify-content:start;flex:1;text-align:left}.layer button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.layer svg{color:#56657c}.layer [data-lock][aria-pressed=true] svg{color:var(--blue)}.layer label{display:grid;place-items:center;min-height:46px;min-width:44px;cursor:pointer}
+.layer [data-lock],.layer [data-shift]{width:38px;flex:none}.layer button:hover{background:#e6edfa}.layer [aria-disabled=true]{opacity:.32;cursor:default;background:none}
+.layer [data-lock][aria-pressed=false] svg{color:#738198}.layer [data-lock][aria-pressed=true] svg{background:#dfe9ff;border-radius:7px;box-shadow:0 0 0 5px #dfe9ff}.layer.off [data-layer]{color:var(--muted)}.layer.off [data-layer] canvas{opacity:.55}
+.layer canvas{flex:none;border-radius:6px;width:30px;height:30px;object-fit:contain;background:#dce3ef}.layerHeading{margin:20px 0 0}.layerHeading small{font-size:.8rem;color:var(--muted)}
+#layers .layerHelp{font-size:.8rem;margin-top:5px}.layerHelp,.motionNote{text-wrap:pretty}
+.layerChoices{display:flex;flex-wrap:wrap;column-gap:20px;align-items:center}.layerChoices .choice{gap:6px}.layerChoices input{margin:0}
+#copyDecor{color:var(--blue);margin-left:auto;gap:5px}.layerTitle{flex-wrap:wrap;gap:6px}.layerTitle button{min-height:44px;min-width:44px}
+.alignTools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}.alignTools button{font-size:.83rem;gap:5px;padding:0;min-height:44px;color:#364766}.alignTools svg{width:16px;height:16px}
+.alignTools button:disabled,.layerTitle button:disabled,.range input:disabled{cursor:default}.alignTools button:not(:disabled):hover{color:var(--blue)}
+@media(any-pointer:coarse){.layer [data-lock],.layer [data-shift]{width:44px}}
+@media(max-width:500px){.layer{padding:0 0 0 10px}.layer [data-layer]{gap:5px;font-size:.83rem}.layer canvas{width:23px;height:23px}.alignTools button{font-size:.78rem;gap:3px}.layerChoices{column-gap:14px}.layerTitle button{font-size:.82rem;padding-inline:3px}}
+@media(max-width:355px){.layer .orderableLabel svg,.alignTools svg{display:none}.layerTitle #copyDecor svg{display:none}}
 #properties .field,.course,.trio,.period,.pane details,.pane p.muted{margin-top:12px}#properties .flex,.course .pair{margin-top:8px}.course{border-top:1px solid var(--line);padding:10px 0}.course .pair{grid-template-columns:1.25fr 1fr}.course button,.period button{min-height:40px}.trio{gap:8px}.period{display:grid;grid-template-columns:26px 1fr 1fr 36px;align-items:center;gap:7px;font-size:.85rem}
 summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addCourse{width:100%;margin-top:16px;color:var(--blue)}.course-name{font-size:.87rem;font-weight:600}
 #msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:14px 20px;border-radius:12px;box-shadow:0 5px 24px #0a173229;background:#1c2942;color:white;font-size:.9rem;width:max-content;max-width:92%;z-index:5;pointer-events:none}#msg:empty{display:none}#msg.error{background:#982637}
@@ -69,8 +83,8 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
  .pane{padding:18px}nav button{min-height:52px;padding:0 8px;font-size:.92rem}.grid{gap:12px}.tile span{padding:20px 7px 7px;font-size:.76rem}.tile{aspect-ratio:.9;border-radius:9px}.tile[aria-pressed=true]:after{width:17px;height:17px;top:6px;right:6px}.pair{margin-top:16px;gap:8px}.pair button{padding:0 6px;font-size:.85rem}#msg{bottom:calc(74px + env(safe-area-inset-bottom))}.trio select{padding:5px}.period{grid-template-columns:20px 1fr 1fr 34px;gap:4px}.period input{padding:4px 1px}.range{grid-template-columns:5.4em 1fr 3.2em}html{scroll-padding-bottom:95px}
 }
 @media(max-width:355px){.pane{padding:14px}.model{font-size:.7rem}.brand{gap:5px}.actions{gap:0}.grid{gap:9px}.tile span{font-size:.7rem}.pair button{font-size:.78rem}.reset{font-size:0;gap:0}.range{gap:3px}}
-#catalog>.line{margin-bottom:15px}.tools{margin-top:10px}.tools #addBadge{background:var(--tint);color:var(--blue);border-color:#cbd8ff}
-#inspector>.line{margin-block:-6px}#inspector #properties{margin-top:14px}#back,#exportPart,#exportBg,#center{color:var(--blue);padding-inline:0}#photoTools{margin:8px 0 0}#exportBg{margin-top:7px;min-height:34px;font-size:.85rem}
+#catalog>.line{margin-bottom:15px;flex-wrap:wrap;row-gap:3px}.tools{margin-top:10px}.tools #addBadge{background:var(--tint);color:var(--blue);border-color:#cbd8ff}
+#inspector>.line{margin-block:-6px}#inspector #properties{margin-top:14px}#back,#exportPart,#exportBg{color:var(--blue);padding-inline:0}#photoTools{margin:8px 0 0}#exportBg{margin-top:7px;min-height:34px;font-size:.85rem}
 #properties .pair button{min-width:0}#properties h3{font-size:1.05rem}#properties .line{margin-bottom:8px}.field select{max-width:100%}
 @media(max-width:800px) and (min-height:680px){
  .viewer{position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px;margin-top:-6px}
@@ -114,6 +128,17 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
 <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-4 3 3 5-6 5 6"/></symbol>
 <symbol id="layersIcon" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="lockIcon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+<symbol id="unlockIcon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
+<symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></symbol>
+<symbol id="raiseIcon" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></symbol>
+<symbol id="lowerIcon" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+<symbol id="minX" viewBox="0 0 24 24"><path d="M3 3v18M7 8h13M7 16h8"/></symbol>
+<symbol id="centerX" viewBox="0 0 24 24"><path d="M12 3v18M3 8h18M6 16h12"/></symbol>
+<symbol id="maxX" viewBox="0 0 24 24"><path d="M21 3v18M4 8h13M9 16h8"/></symbol>
+<symbol id="minY" viewBox="0 0 24 24"><path d="M3 3h18M8 7v13M16 7v8"/></symbol>
+<symbol id="centerY" viewBox="0 0 24 24"><path d="M3 12h18M8 3v18M16 6v12"/></symbol>
+<symbol id="maxY" viewBox="0 0 24 24"><path d="M3 21h18M8 4v13M16 9v8"/></symbol>
 <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 14h2m4 0h2m-8 3h2"/></symbol>
 <symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7"/></symbol>
 <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
@@ -137,7 +162,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
   <section class="viewer" aria-label="预览表盘">
     <div class="stage">
       <span class="live">实时预览</span>
-      <button class="reset" id="resetLayout" aria-label="重置位置" title="将组件移动到默认位置"><svg aria-hidden="true"><use href="#reset"/></svg>重置位置</button>
+      <button class="reset" id="resetLayout" aria-label="重置位置" title="将可见且未锁定的组件移回默认位置"><svg aria-hidden="true"><use href="#reset"/></svg>重置位置</button>
       <div class="watch"><div class="strap"></div><div class="case"></div>
         <div class="screen"><canvas id="pv" width="336" height="480" aria-label="手环表盘预览"></canvas><div id="handles"></div></div>
       </div>
@@ -197,17 +222,17 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         <div class="block"><label class="range">背景压暗<input id="dim" type="range" max="85"><output></output></label></div>
         <div class="line" id="wallActions"><button class="plain" id="toggleTemplates" aria-expanded="false" aria-controls="templates">一键套用模板</button>
         <button class="plain" id="exportBg"><svg aria-hidden="true"><use href="#download"/></svg>保存背景图</button></div>
-        <div id="templates" hidden><p class="muted">更换背景和内置组件布局，保留自制组件和课表数据。</p><div class="grid" id="templateList"></div></div>
+        <div id="templates" hidden><p class="muted">更换背景和内置组件布局，保留锁定的组件、自制组件和课表数据。</p><div class="grid" id="templateList"></div></div>
       </section>
       <section id="widgets" class="pane" hidden>
         <div id="catalog">
-        <div class="line"><h2>表盘组件</h2><span class="muted">勾选显示，点名称编辑</span></div>
+        <div class="line"><h2>表盘组件</h2><span class="muted">点名称编辑，点锁固定位置</span></div>
         <div id="layers"></div>
         <div class="pair">
           <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
           <button id="addImage"><svg aria-hidden="true"><use href="#photo"/></svg>添加图片</button>
         </div>
-        <button id="addMotion"><span><strong>添加动图</strong><small>人物动作、GIF 或多张图片</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+        <button id="addMotion"><span><strong>添加动图</strong><small>人物动作、GIF 或多图</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
         <div class="pair tools">
           <button id="addBadge"><svg aria-hidden="true"><use href="#layersIcon"/></svg>自制数据组件</button>
           <button id="importPart"><svg aria-hidden="true"><use href="#open"/></svg>导入组件</button>

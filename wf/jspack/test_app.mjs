@@ -257,6 +257,37 @@ ok('三张透明 PNG 独立打包，未写进静态背景或 Lua 字符串', onc
      once.files.get(`lua/m${i+1}.png`).equals(Buffer.from(s.split(',')[1], 'base64'))));
 const pv = createCanvas(336, 480), pen = pv.getContext('2d');
 const pixel = (ctx,x,y) => Buffer.from(ctx.getImageData(x,y,1,1).data).toString('hex');
+{
+  const design = defaults(), draft = {...noTerm, design};
+  design.decor = [
+    {kind:'text',text:'私密文字',size:24,color:'#ffffff',x:90,y:200},
+    {kind:'image',data:'unused',size:60,x:64,y:317},
+    {...custom.design.decor[3],data:'unused-icon'}, sticker,
+  ].map(o => ({...o, on:false, locked:true}));
+  const before = JSON.stringify(design.decor), bytes = Buffer.from(buildFace(draft));
+  ok('隐藏自制组件不需要学期或素材，导出与空白时钟逐字节一致，保留编辑数据',
+    bytes.equals(plainFace) && JSON.stringify(design.decor) === before &&
+    !Object.keys(compose(draft).boxes).some(k => k.startsWith('custom')));
+  design.decor[2].on = true;
+  assert.throws(() => buildFace(draft), /开学日期/);
+  design.decor[2].on = false;
+  design.decor.push({...custom.design.decor[2],locked:true});
+  const view = compose(draft), pack = unpack(Buffer.from(buildFace(draft)));
+  ok('跳过隐藏项后保留原选区索引，手环字图从第一个可见读数开始',
+    view.boxes.custom4 && !view.boxes.custom0 && view.badges.length === 1 &&
+    pack.files.has('lua/b1_1.png') && !pack.files.has('lua/b2_1.png') && !pack.lua.includes('source="week"'));
+  design.clock.locked = true; design.decor = [{...sticker,locked:true}];
+  ok('位置锁只在编辑器生效，不改变原动图的资源、封面或脚本', Buffer.from(buildFace(draft)).equals(packOnce));
+  const red = {kind:'image',data:'stamp',size:32,x:168,y:360};
+  const green = {...red,data:frames[1],size:64};
+  for (const [order, expected] of [[[red,green],'00ff00ff'],[[green,red],'ff0000ff']]) {
+    design.decor = order;
+    const preview = compose(draft).preview.getContext('2d');
+    pen.drawImage(await loadImage(unpack(Buffer.from(buildFace(draft))).files.get('lua/bg.png')),0,0);
+    ok(`重叠图片按层级显示 ${expected}，预览与包内背景一致`,
+      pixel(preview,168,370) === expected && pixel(pen,168,370) === expected);
+  }
+}
 still.motion.paint(pen, 0);
 ok('封面总是第一帧，动图中心点转换为手环左上角', still.preview.toDataURL() === pv.toDataURL() &&
    pixel(pen,80,210) === 'ff0000ff' && still.boxes.custom0.x === 80 && still.boxes.custom0.height === 32);
@@ -318,6 +349,9 @@ const wallBytes = Buffer.from(buildFace(backdrop)), wallPack = unpack(wallBytes)
 const backgrounds = pack => [...pack.files.keys()].filter(k => /^lua\/bg\d*\.png$/.test(k));
 ok('全屏动态背景单独使用 ID 167200918，不夹带局部动画和隐藏课程', wallBytes.toString('ascii',0x28,0x31) === '167200918' &&
   backgrounds(wallPack).length === 3 && !wallPack.files.has('lua/m1.png') && !wallBytes.includes('隐藏测试课'));
+backdrop.design.decor.push({...sticker,on:false},{kind:'image',data:frames[1],size:64,x:64,y:380,on:false});
+ok('隐藏贴纸不会混进动态背景的任何一帧或改变动画参数', Buffer.from(buildFace(backdrop)).equals(wallBytes));
+backdrop.design.decor.length = 1;
 wall.loop = true;
 backdrop.design.decor.push({...sticker,loop:false});
 const comboBytes = Buffer.from(buildFace(backdrop)), comboPack = unpack(comboBytes), combo = compose(backdrop);

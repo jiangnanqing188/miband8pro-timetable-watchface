@@ -291,12 +291,120 @@ try {
     await page.waitForFunction(() => frame > 0);
     await page.waitForFunction(() => paused && !frame);
     assert.deepEqual(await rgb(), [255,0,0]);
+
+    // 用旧工程继续编辑。隐藏动图仍占一个名额，但不播放、不打包，恢复后保留原帧。
+    assert.equal(await page.locator('#copyDecor').count(), 0);
+    await click('[data-prop=on]');
+    assert(await page.locator('#playMotion').isHidden() && !await page.locator('#frameEdit').count());
+    const hidden = await download('#gen');
+    assert(!hidden.includes('lua/m1.png') && hidden.toString('ascii',0x28,0x31) === '167200916');
+    await click('#back'); assert(await page.locator('#addMotion').isHidden());
+    await click('[data-toggle=custom1]'); await page.waitForSelector('[data-key=custom1]');
+    assert((await download('#gen')).includes('lua/m3.png'));
+    await click('[data-toggle=custom1]');
+    await click('[data-layer=custom0]');
+    await click('[data-align=maxX]'); await click('[data-align=maxY]');
+    const pos = key => page.evaluate(k => [layer(k).x,layer(k).y], key);
+    const original = await pos('custom0');
+    await click('[data-prop=locked]'); await click('[data-prop=on]');
+    const singleText = JSON.parse(await download('#exportPart')).component;
+    assert(!('locked' in singleText) && !('on' in singleText) && singleText.text === '刚刚输入');
+    await click('#copyDecor');
+    assert(await page.evaluate(() => selected === 'custom2' && boxes.custom2 && !boxes.custom0 && !layer(selected).locked));
+    await page.locator('#caption').fill('副本');
+    for (const id of ['minX','minY','maxX','maxY','centerX','centerY']) {
+      await click(`[data-align=${id}]`);
+      assert(await page.evaluate(id => {
+        const b = boxes.custom2, horizontal = id.endsWith('X');
+        const value = id === 'centerX' ? 168 : id === 'centerY' ? Math.round((480-b.height)/2) : b[id];
+        return layer('custom2')[horizontal ? 'x' : 'y'] === value;
+      }, id), id);
+    }
+    const center = await pos('custom2');
+    await page.locator('[data-prop=x]').fill('108'); await page.locator('[data-prop=y]').fill('308');
+    await page.evaluate(() => scrollTo(0,0));
+    const copyHandle = page.locator('[data-key=custom2]'), area = await page.locator('#handles').boundingBox();
+    const copyBox = await copyHandle.boundingBox();
+    const start = {x:copyBox.x+copyBox.width/2, y:copyBox.y+copyBox.height/2};
+    const end = {x:area.x+area.width*.505, y:area.y+area.height*.505};
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {type,touchPoints:point ? [point] : []});
+    if (mobile) { await touch('touchStart', start); await touch('touchMove', end); }
+    else { await page.mouse.move(start.x,start.y); await page.mouse.down(); await page.mouse.move(end.x,end.y); }
+    await page.waitForSelector('#handles.snapX.snapY');
+    if (mobile) await touch('touchEnd'); else await page.mouse.up();
+    await page.waitForFunction(() => !drag && !$('#handles').className);
+    assert.deepEqual(await pos('custom2'),center);
+    await click('#undo'); await page.waitForFunction(() => layer('custom2').y === 308);
+    assert.deepEqual(await pos('custom2'),[108,308]);
+    await click('#redo'); await page.waitForFunction(() => layer('custom2').x === 168);
+    await copyHandle.press('ArrowRight');
+    const fixed = [169,center[1]]; assert.deepEqual(await pos('custom2'),fixed);
+    await click('[data-prop=locked]');
+    assert(await page.locator('[data-prop=x]').isDisabled() && await page.locator('[data-align=minX]').isDisabled());
+    await click('#undo'); await page.waitForFunction(() => !layer('custom2').locked);
+    assert.deepEqual(await pos('custom2'),fixed, '撤销锁定不能丢失上一笔键盘微调');
+    await click('#redo'); await page.waitForFunction(() => layer('custom2').locked);
+    await copyHandle.press('ArrowDown'); await page.mouse.move(end.x,end.y); await page.mouse.down();
+    await page.mouse.move(start.x,start.y); await page.mouse.up();
+    assert.deepEqual(await pos('custom2'),fixed);
+    await click('#back'); await click('[data-layer=clock]'); await click('[data-align=minY]');
+    await click('#back'); await click('[data-lock=clock]');
+    await click('#resetLayout'); await click('[data-tab=wall]');
+    if (await page.locator('#templates').isHidden()) await click('#toggleTemplates');
+    await click('[data-template=minimal]');
+    assert.deepEqual(await pos('clock'),[168,12]); assert.deepEqual(await pos('custom2'),fixed);
+    assert.deepEqual(await pos('custom0'),original);
+
+    // 移动原节点，跳过动图；手机路径另测没有 moveBefore 的旧浏览器。
+    await click('[data-tab=widgets]');
+    if (mobile) await page.evaluate(() => { $('#artLayers').moveBefore = undefined; });
+    const top = await page.locator('[data-layer=custom2]').elementHandle();
+    const moveDown = '#artLayers .layer:first-child [data-shift=down]';
+    await click(moveDown);
+    assert(await top.evaluate(el => el === document.querySelector('[data-layer=custom0]') &&
+      el.parentElement.querySelector('[data-shift=down][aria-disabled=true]') === document.activeElement));
+    assert(await page.evaluate(() => layer('custom0').text === '副本' && layer('custom1').kind === 'motion' &&
+      layer('custom2').text === '刚刚输入' && !boxes.custom2 && boxes.custom0));
+    await click('[data-layer=custom0]'); await click('#undo');
+    await page.waitForFunction(() => selected === 'custom2' && $('#caption').value === '副本');
+    await click('#redo'); await page.waitForFunction(() => selected === 'custom0' && $('#caption').value === '副本');
+    await click('#back'); await click('#artLayers .layer:last-child [data-shift=up]');
+    assert(await page.evaluate(() => layer('custom2').text === '副本' && layer('custom2').locked));
+    await click(moveDown);
+    const saved = await download('#exportCfg');
+    await page.reload(); await page.waitForSelector('[data-key=custom0]');
+    assert.deepEqual(JSON.parse(await download('#exportCfg')),JSON.parse(saved));
+    await page.locator('#cfgFile').setInputFiles(jsonFile(saved)); await page.getByText(/已导入工程/).waitFor();
+    await click('[data-layer=custom0]'); await click('[data-prop=locked]'); await click('#undo');
+    await page.waitForFunction(() => selected === 'custom0' && $('#caption').value === '副本' && layer(selected).locked);
+    await click('[data-tab=widgets]'); await click('[data-lock=custom0]');
+    assert(!await page.evaluate(() => layer('custom0').locked));
+    await page.locator('#cfgFile').setInputFiles(jsonFile(saved)); await page.getByText(/已导入工程/).waitFor();
+    for (const prop of ['on','locked']) {
+      const bad = JSON.parse(saved); bad.design.decor[0][prop] = 'false';
+      await page.locator('#cfgFile').setInputFiles(jsonFile(Buffer.from(JSON.stringify(bad))));
+      await page.getByText(/导入失败：工程中的背景或组件参数无效/).waitFor();
+      assert.deepEqual(JSON.parse(await download('#exportCfg')),JSON.parse(saved));
+    }
+    await click('[data-layer=custom1]'); await click('#delDecor');
+    await pick('#addImage',png('copy.png',1)); await click('#copyDecor');
+    assert(await page.evaluate(() => selected === 'custom3' && layer(selected).data === layer('custom2').data));
+    await click('[data-prop=locked]'); await click('[data-prop=on]'); await click('#animateImage');
+    await page.waitForFunction(() => layer('custom3').kind === 'motion' && !playing);
+    await click('[data-prop=on]'); await page.waitForSelector('#splitPose');
+    assert(await page.locator('[data-prop=locked]').isChecked());
+    await click('#back'); await click('#addBadge'); await click('#copyDecor');
+    await page.locator('#badgeSource').selectOption('weekday');
+    assert(await page.evaluate(() => layer('custom4').source === 'clock' && layer('custom5').source === 'weekday'));
+    assert(await page.locator('#copyDecor').isDisabled());
+    await click('#back');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.evaluate(() => { window.KebiaoApp = { saveFile: () => 'ERR:无法写入' }; });
     await click('#gen');
     await page.getByText('保存失败：无法写入', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(`✓ ${width}px：离线生成、模板、撤销、校验、组件隐私、草稿恢复、保存失败、GIF/WebP 和序列帧、拖动、独立双层播放、人物动作、帧编辑、导出`);
+    console.log(`✓ ${width}px：离线生成、模板、撤销、校验、组件隐私、草稿恢复、保存失败、动图与双层播放、帧编辑、隐藏、锁定、复制、排序、对齐、拖动吸附与导出`);
   }
 } finally { await browser.close(); }

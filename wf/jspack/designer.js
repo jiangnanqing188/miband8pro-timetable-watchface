@@ -182,6 +182,8 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
     return box;
   }
   d.decor.forEach((item, i) => {
+    // 旧工程的自制组件没有 on 字段。保留原索引供选区使用，隐藏项不分配任何手环资源。
+    if (item.on === false) return;
     if (item.kind === 'motion') {
       if (motion) throw new Error('每张表盘只能添加一个动图贴纸');
       const frames = Motion.sequence(item), first = frames[0];
@@ -275,7 +277,7 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
 function validateActive(cfg) {
   const { cards, week, decor } = cfg.design;
   if (cards.on) Timetable.validate(cfg);
-  else if (week.on || decor.some(o => o.source === 'week')) Timetable.validateStart(cfg.semesterStart);
+  else if (week.on || decor.some(o => o.on !== false && o.kind === 'badge' && o.source === 'week')) Timetable.validateStart(cfg.semesterStart);
 }
 
 function buildFace(cfg) {
