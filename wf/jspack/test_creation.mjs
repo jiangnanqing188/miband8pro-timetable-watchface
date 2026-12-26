@@ -125,7 +125,8 @@ async function run(width) {
     assert.equal(await el('#artLayers').count(),0);
   }
   assert.deepEqual(await project(),painted);
-  await add('calendar'); assert(await el('#resizeHandle').isHidden());
+  await add('calendar'); assert(await el('#resizeHandle').isVisible());
+  assert.equal(await el('#edit-groupScale').inputValue(),'100');
   await tap('[data-member="0"]');
   const cal = await project(); await resize();
   const bigger = await project(); assert(bigger.design.decor[0].parts[0].size > 192);

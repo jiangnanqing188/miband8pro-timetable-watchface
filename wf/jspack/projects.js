@@ -7,7 +7,8 @@ const Projects = (() => {
   const maxBytes = 8 * 1024 * 1024;
   let current, savedRaw, editing, asCopy;
 
-  const dialogs = [remove, manage, save, guard, gallery, $('#paintDialog')];
+  const batch = $('#batchDialog');
+  const dialogs = [remove, manage, save, guard, batch, gallery, $('#paintDialog')];
   if (typeof window.KebiaoApp?.setProjectDialogOpen === 'function') {
     const watcher = new MutationObserver(() => window.KebiaoApp.setProjectDialogOpen(dialogs.some(d => d.open)));
     for (const dialog of dialogs) watcher.observe(dialog, {attributeFilter:['open']});
@@ -44,13 +45,23 @@ const Projects = (() => {
       open.onsuccess = () => {
         const db = open.result;
         try {
-          const write = action === 'write' || action === 'delete';
+          const write = action === 'write' || action === 'delete' || action === 'restore';
           const tx = db.transaction(['items','designs'], write ? 'readwrite' : 'readonly');
           const items = tx.objectStore('items'), designs = tx.objectStore('designs');
           let result, stale = false;
           tx.onabort = () => reject(stale ? new Error(conflict) : tx.error);
           tx.oncomplete = () => resolve(result?.result);
           if (action === 'list') { result = items.getAll(); return; }
+          if (action === 'restore') {
+            // 同一事务内只新增。任何一个主键冲突或超出空间都会撤销整批，不触碰原作。
+            const all = items.getAll();
+            all.onsuccess = () => {
+              const used = new Set(all.result.filter(validMeta).map(item=>item.name));
+              if (ref.some(({meta}) => used.has(meta.name))) { stale = true; tx.abort(); return; }
+              for (const {meta,body} of ref) { items.add(meta); designs.add(body,meta.id); }
+            };
+            return;
+          }
           const get = items.get(ref.id);
           get.onsuccess = () => {
             const old = get.result;
@@ -114,9 +125,9 @@ const Projects = (() => {
     } else savedRaw = JSON.stringify(initial());
     mark();
   }
-  function thumbnail() {
+  function thumbnail(source = $('#pv')) {
     const c = canvas(154,220);
-    ctxOf(c).drawImage($('#pv'),0,0,c.width,c.height);
+    ctxOf(c).drawImage(source,0,0,c.width,c.height);
     return c.toDataURL('image/jpeg',.86);
   }
   function newId() {
@@ -142,7 +153,8 @@ const Projects = (() => {
     if (dialog.hasAttribute('aria-busy')) return;
     dialog.setAttribute('aria-busy','true');
     dialog.oncancel = e => e.preventDefault();
-    const controls = dialog.querySelectorAll('button,input');
+    // 重核同名冲突时选择可能变成 0 项。只锁整个字段组，不能在结束时强制启用确认按钮。
+    const controls = dialog === batch ? [$('#batchControls')] : dialog.querySelectorAll('button,input');
     controls.forEach(el => el.disabled = true);
     $(error).textContent = '';
     try { await action(); }
@@ -266,18 +278,16 @@ const Projects = (() => {
     grid.replaceChildren(); $('#projectCount').textContent = '';
     $('#galleryError').textContent = ''; $('#galleryStatus').textContent = '正在读取…';
     try {
-      const items = await store('list');
-      if (!Array.isArray(items)) throw new Error(unavailable);
-      const valid = items.filter(validMeta).sort((a,b) => b.updated - a.updated);
+      const {items:valid, skipped} = await savedItems();
       if (current && !valid.some(item => item.id === current.id && item.rev === current.rev)) {
         $('#draftInfo').textContent = '已保存版本已更改或删除，可另存副本';
       }
       $('#projectCount').textContent = valid.length;
-      $('#galleryStatus').textContent = valid.length !== items.length ? '部分作品信息无法读取，已跳过。' : valid.length ? '' : '还没有作品。点「保存当前」存下第一张表盘。';
+      $('#galleryStatus').textContent = skipped ? '部分作品信息无法读取，已跳过。' : valid.length ? '' : '还没有作品。点「保存当前」存下第一张表盘。';
       grid.replaceChildren(...valid.map(card));
     } catch (err) { $('#galleryStatus').textContent = ''; $('#galleryError').textContent = err.message; }
   }
-  $('#openProjects').onclick = () => { gallery.showModal(); list(); };
+  $('#openProjects').onclick = () => { $('#galleryReceipt').textContent = ''; gallery.showModal(); list(); };
   $('#galleryClose').onclick = () => gallery.close();
   gallery.onclose = () => { grid.replaceChildren(); editing = null; };
   $('#cancelManage').onclick = () => manage.close();
@@ -302,5 +312,178 @@ const Projects = (() => {
     if (current?.id === editing.id) { current = null; savedRaw = null; persist(); }
     remove.close(); manage.close(); await list();
   });
+
+  // 只在用户明确选择后导出已保存版本。备份不携带作品编号、版本、旧缩略图或草稿关联。
+  const maxBatch = 20, maxArchive = 16*1024*1024;
+  const batchRows = $('#batchRows'), all = $('#batchAll'), skip = $('#batchSkip'), confirm = $('#batchConfirm');
+  let restoring, entries, existing;
+  async function savedItems() {
+    const items = await store('list');
+    if (!Array.isArray(items)) throw new Error(unavailable);
+    const valid = items.filter(validMeta).sort((a,b) => b.updated-a.updated);
+    return {items:valid, skipped:items.length-valid.length};
+  }
+  function copyName(name, used) {
+    if (!used.has(name)) return name;
+    for (let i=1; ;i++) {
+      const suffix = i === 1 ? '（副本）' : `（副本 ${i}）`;
+      const candidate = name.slice(0,32-suffix.length).replace(/[\uD800-\uDBFF]$/,'') + suffix;
+      if (!used.has(candidate)) return candidate;
+    }
+  }
+  function selection() {
+    const used = new Set(existing), chosen = [];
+    let count = 0;
+    for (const entry of entries) {
+      const {input, hint, name} = entry;
+      hint.textContent = '';
+      if (!input.checked) continue;
+      count++;
+      if (restoring && used.has(name) && skip.checked) { hint.textContent = '同名，跳过'; continue; }
+      const target = restoring ? copyName(name,used) : name;
+      if (target !== name) hint.textContent = `另存为：${target}`;
+      used.add(target); chosen.push({entry,target});
+    }
+    all.checked = count === entries.length; all.indeterminate = count > 0 && count < entries.length;
+    $('#batchCount').textContent = `将${restoring ? '恢复' : '备份'} ${chosen.length} 张`;
+    confirm.disabled = !chosen.length || chosen.length > maxBatch;
+    $('#batchError').textContent = chosen.length > maxBatch ? `一次最多 ${maxBatch} 张，请分批备份。` : '';
+    return chosen;
+  }
+  function populate() {
+    for (const [i,entry] of entries.entries()) {
+      const row = document.createElement('label');
+      row.innerHTML = '<input type="checkbox"><img alt=""><span><strong></strong><small></small></span>';
+      entry.input = row.querySelector('input'); entry.input.id = row.htmlFor = 'batchRow'+i;
+      entry.input.checked = entries.length <= maxBatch;
+      row.querySelector('strong').textContent = entry.name;
+      row.querySelector('img').src = entry.thumb;
+      entry.hint = row.querySelector('small');
+      batchRows.appendChild(row);
+    }
+    $('#batchFields').hidden = false; $('#batchProgress').textContent = '';
+    selection(); batchRows.scrollTop = 0;
+  }
+  // 缩略图由已经过校验的工程生成，不采用外部提供的图片或预览值。绘制同步执行，
+  // 只借用缺少的图片，离开时归还；不能用 activate/restore 覆盖当前编辑状态或历史。
+  function restoredThumb({cfg,loaded}) {
+    const added = [];
+    try {
+      for (const [src,img] of loaded) if (!images.has(src)) { images.set(src,img); added.push(src); }
+      return thumbnail(compose(cfg).preview);
+    } finally { for (const src of added) images.delete(src); }
+  }
+  async function readBackup(file) {
+    if (file.size > maxArchive) throw new Error('备份不能大于 16 MiB，请分批备份。');
+    let backup;
+    try { backup = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())); }
+    catch { throw new Error('无法读取备份，请检查 JSON 文件是否完整。'); }
+    if (backup?.format !== 'kebiao-studio-backup' || backup.version !== 1 || backup.deviceType !== 567 ||
+        !Array.isArray(backup.projects) || !backup.projects.length || backup.projects.length > maxBatch) {
+      throw new Error('请选择本工坊的手环 8 Pro 作品备份。单张工程请用顶栏「导入工程」。');
+    }
+    const result = [];
+    for (const item of backup.projects) {
+      const n = result.length+1;
+      $('#batchProgress').textContent = `正在检查第 ${n} / ${backup.projects.length} 张…`;
+      try {
+        const name = item?.name;
+        if (typeof name !== 'string' || !name.trim() || name.length > 32 || /[\x00-\x1f]/.test(name)) throw new Error('名称无效');
+        if (!item.project?.design) throw new Error('缺少工程');
+        const source = JSON.stringify(item.project); checkSize(source);
+        const candidate = await readDesign(source);
+        const raw = JSON.stringify(candidate.cfg); checkSize(raw);
+        result.push({name:name.trim(),raw,thumb:restoredThumb(candidate)});
+      } catch (err) { throw new Error(`第 ${n} 张无法恢复：${err.message}。未写入任何作品。`); }
+    }
+    return result;
+  }
+  async function beginBatch(file) {
+    if (batch.open) return;
+    batchRows.querySelectorAll('label').forEach(el => el.remove());
+    restoring = !!file; entries = []; existing = []; skip.checked = false;
+    $('#galleryReceipt').textContent = ''; $('#batchFields').hidden = true; $('#skipOption').hidden = !restoring;
+    $('#batchTitle').textContent = restoring ? '恢复备份' : '批量备份';
+    $('#batchInfo').textContent = restoring ? '只添加新作品，当前草稿不变。同名作品会另存为副本，也可以跳过。' :
+      '只备份已保存的版本，不含未保存的修改和字体文件。备份中可能有私人照片、手绘底图和课表，请妥善保管。每批最多 20 张、16 MiB。';
+    confirm.textContent = restoring ? '恢复所选' : '备份所选'; confirm.disabled = true;
+    $('#batchProgress').textContent = '正在读取…'; batch.showModal();
+    await run(batch,'#batchError',async () => {
+      const {items,skipped} = await savedItems();
+      if (skipped) $('#batchInfo').textContent += `有 ${skipped} 张本机作品信息异常，未列入。`;
+      if (restoring) existing = items.map(item=>item.name);
+      entries = restoring ? await readBackup(file) : items;
+      if (!entries.length) throw new Error(skipped ? '没有可读取的作品。' : '还没有可备份的作品，请先保存表盘。');
+      populate();
+    });
+    $('#batchProgress').textContent = '';
+  }
+  async function exportBatch(chosen) {
+    const projects = [];
+    let bytes = 0;
+    for (const {entry} of chosen) {
+      const raw = await store('read',entry); checkSize(raw);
+      bytes += new TextEncoder().encode(raw).length;
+      if (bytes > maxArchive) throw new Error('所选作品超过 16 MiB，请减少选择后分批备份。');
+      const {cfg} = await readDesign(raw);
+      projects.push({name:entry.name,project:cfg});
+    }
+    const data = new TextEncoder().encode(JSON.stringify({format:'kebiao-studio-backup', version:1, deviceType:567, projects}));
+    if (data.length > maxArchive) throw new Error('备份超过 16 MiB，请减少选择后分批备份。');
+    return download(data,'表盘作品备份.json','application/json') + `（${projects.length} 张）`;
+  }
+  async function restoreBatch(chosen) {
+    existing = (await savedItems()).items.map(item=>item.name);
+    const latest = selection();
+    if (latest.length !== chosen.length || latest.some(({target,entry},i) => target !== chosen[i].target || entry !== chosen[i].entry)) {
+      throw new Error('作品库有变化，请核对新名称再确认。');
+    }
+    const rows = chosen.map(({entry,target},i) => ({body:entry.raw,
+      meta:{id:newId(),rev:1,name:target,updated:Date.now()-i,thumb:entry.thumb}}));
+    if (!rows.every(({meta}) => validMeta(meta))) throw new Error('无法创建作品信息，未开始恢复。');
+    const created = [];
+    try {
+      if (!window.KebiaoApp) await browserStore('restore',rows);
+      else for (const {meta,body} of rows) {
+        // 只用新编号且期望版本为 0，绝不使用备份内的 id 覆盖、删除本机作品。
+        await store('write',{id:meta.id,rev:0},meta,body);
+        created.push(meta);
+      }
+    } catch (err) {
+      // 安卓每次写独立文件。某项失败只回收本轮创建且版本仍匹配的副本，不能误删其他窗口改过的记录。
+      let kept = 0;
+      for (const ref of created) {
+        try { await store('delete',ref); } catch { kept++; }
+      }
+      await list();
+      throw new Error(`恢复失败：${err.message}。${kept ? `有 ${kept} 张新增作品无法确认撤回，请检查列表。` : '本次没有留下新作品。'}`);
+    }
+    await list();
+    return `已恢复 ${rows.length} 张作品，未覆盖原作。`;
+  }
+  $('#backupProjects').onclick = () => beginBatch();
+  $('#restoreProjects').onclick = () => $('#restoreFile').click();
+  $('#restoreFile').onchange = e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (file && gallery.open) beginBatch(file);
+  };
+  all.onchange = () => { for (const entry of entries) entry.input.checked = all.checked; selection(); };
+  batchRows.onchange = skip.onchange = selection;
+  $('#batchCancel').onclick = () => batch.close();
+  batch.onclose = () => {
+    if (batch.open) return;
+    batchRows.querySelectorAll('label').forEach(el => el.remove()); entries = existing = null;
+  };
+  confirm.onclick = () => {
+    const chosen = selection();
+    if (confirm.disabled) return;
+    run(batch,'#batchError',async () => {
+      $('#batchProgress').textContent = restoring ? '正在恢复…' : '正在生成备份…';
+      try {
+        $('#galleryReceipt').textContent = await (restoring ? restoreBatch(chosen) : exportBatch(chosen));
+        batch.close();
+      } finally { $('#batchProgress').textContent = ''; }
+    });
+  };
   return {draft, mark, resume, importFile, back};
 })();

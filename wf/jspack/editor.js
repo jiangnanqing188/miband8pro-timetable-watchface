@@ -135,6 +135,11 @@ function checkDesign(d) {
     color(bg.top) && color(bg.bottom) && integer(bg.dim, 0, 85) && integer(bg.zoom, 100, 300) &&
     integer(bg.panX, 0, 100) && integer(bg.panY, 0, 100) && typeof bg.photo === 'string' && (bg.id !== 'photo' || bg.photo));
   if (bg.id === 'motion' || bg.wall !== undefined) Motion.validateWall(bg.wall);
+  if (bg.drawing !== undefined) {
+    const drawing = bg.drawing;
+    requireValid(drawing && Object.keys(drawing).length === 2 && [bg.photo,drawing.base,drawing.ink].every(src =>
+      typeof src === 'string' && src.startsWith('data:image/png;base64,iVBORw0KGgo')));
+  }
   requireValid(Array.isArray(d.decor) && d.decor.length <= MAX_DECOR);
   if (d.decor.filter(o => o?.kind === 'motion').length > 1) throw new Error('每张表盘只能添加一个动图贴纸');
   function check(k, o) {
@@ -190,9 +195,7 @@ async function readDesign(raw) {
     design: o.design === undefined ? defaults(true) : o.design };
   checkDesign(cfg.design);
   const bg = cfg.design.bg;
-  const sources = [bg.photo, ...(bg.wall?.frames || []), ...cfg.design.decor.flatMap(imageSources)];
-  const loaded = await decodeImages(sources);
-  if (bg.wall) checkWallSize(bg.wall.frames,loaded);
+  const loaded = await loadDesignImages(bg,cfg.design.decor);
   await FontBank.prepare(cfg.design);
   // 原版备份的 weeks 可能是数字列表，统一成编辑框可读的表达式。
   for (const c of cfg.courses) if (Array.isArray(c.weeks)) c.weeks = Timetable.compactWeeks(Timetable.parseWeeks(c.weeks));
@@ -210,6 +213,32 @@ async function restore(raw) {
 function imageSources(item) {
   if (item.kind === 'motion') return item.frames;
   return members(item).filter(o => o.kind === 'image' || o.kind === 'badge').map(o => o.data);
+}
+function backgroundSources(bg) {
+  return [bg.photo, bg.drawing?.base, bg.drawing?.ink, ...(bg.wall?.frames || [])];
+}
+async function loadDesignImages(bg,decor = []) {
+  const loaded = await decodeImages([...backgroundSources(bg),...decor.flatMap(imageSources)]);
+  if (bg.wall) checkWallSize(bg.wall.frames,loaded);
+  if (bg.drawing) {
+    for (const src of [bg.photo,bg.drawing.base,bg.drawing.ink]) {
+      const img = loaded.get(src);
+      if (img.width !== W || img.height !== H) throw new Error('手绘图层的尺寸必须为 336 × 480');
+    }
+    // 防止合成图和编辑层串图，导致用户点「继续手绘」后才发现底图已被替换。
+    // PNG 透明边缘经预乘和还原时，不同画布的通道值可能有少量取整差异。
+    const ctx = canvas(W,H).getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(loaded.get(bg.photo),0,0);
+    const photo = ctx.getImageData(0,0,W,H).data;
+    ctx.clearRect(0,0,W,H);
+    ctx.drawImage(loaded.get(bg.drawing.base),0,0);
+    ctx.drawImage(loaded.get(bg.drawing.ink),0,0);
+    const pixels = ctx.getImageData(0,0,W,H).data;
+    for (let i=0; i<pixels.length; i++) {
+      if (Math.abs(pixels[i]-photo[i]) > 3) throw new Error('手绘图层与背景不匹配，请使用原始工程或备份');
+    }
+  }
+  return loaded;
 }
 function checkWallSize(frames, loaded) {
   if (!frames.length) return;
@@ -333,6 +362,16 @@ function refresh() {
 }
 
 // 模板只设置内置布局，不清空用户照片、自制组件和课程。
+const palettes = {
+  peach: {name:'杏桃晨光',top:'#ffdeaf',bottom:'#ff9280'},
+  lagoon: {name:'深海蓝调',top:'#116c7a',bottom:'#07182e'},
+};
+for (const [key,{name,top,bottom}] of Object.entries(palettes)) {
+  const button = document.createElement('button'); button.className = 'paletteChoice'; button.dataset.palette = key;
+  button.innerHTML = `<i aria-hidden="true" style="background:linear-gradient(${top},${bottom})"></i>${name}`;
+  button.onclick = () => { Object.assign(state.design.bg,{top,bottom}); showBackground(); changed(); };
+  $('#paint').appendChild(button);
+}
 function template(id) {
   const d = defaults(id === 'study');
   if (id === 'minimal') {
@@ -342,6 +381,16 @@ function template(id) {
   } else if (id === 'evening') {
     d.bg.id = 'moon'; Object.assign(d.clock, { y: 303, size: 79, face: 'serif' });
     d.date.y = 393;
+  } else if (palettes[id]) {
+    const {top,bottom} = palettes[id];
+    Object.assign(d.bg,{id:'gradient',top,bottom});
+    if (id === 'peach') {
+      Object.assign(d.clock,{y:176,size:98,face:'serif',color:'#56202d'});
+      Object.assign(d.date,{y:144,size:22,color:'#56202d',face:'bold'});
+    } else {
+      Object.assign(d.clock,{x:120,y:268,size:74,face:'mono',color:'#9cfbe9'});
+      Object.assign(d.date,{x:120,y:359,size:21,color:'#e4ffff'});
+    }
   }
   return d;
 }
@@ -350,13 +399,15 @@ $('#toggleTemplates').onclick = () => {
   $('#toggleTemplates').setAttribute('aria-expanded', !panel.hidden);
   if (panel.hidden) return;
   const list = $('#templateList'); list.replaceChildren();
-  for (const [id, label] of Object.entries({minimal:'薄荷数字', evening:'晚风', study:'上课日'})) {
+  const labels = {minimal:'薄荷数字', evening:'晚风', study:'上课日'};
+  for (const [id,palette] of Object.entries(palettes)) labels[id] = palette.name;
+  for (const [id, label] of Object.entries(labels)) {
     const btn = document.createElement('button'); btn.className = 'tile'; btn.dataset.template = id;
     btn.innerHTML = `<span>${label}</span>`;
     btn.prepend(compose({...initial(), design:template(id)}).preview);
     btn.onclick = () => {
       const d = template(id); d.decor = state.design.decor;
-      d.bg = { ...state.design.bg, id:d.bg.id, dim:0 };
+      d.bg = { ...state.design.bg, id:d.bg.id, dim:0, ...(palettes[id] ? {top:d.bg.top,bottom:d.bg.bottom} : {}) };
       for (const key of Object.keys(builtins)) if (state.design[key].locked) d[key] = state.design[key];
       state.design = d; selected = ''; memberIndex = -1; refresh(); persist();
       if (id === 'study') selectLayer('cards');
@@ -469,7 +520,11 @@ function showBackground() {
   $('#gradient').setAttribute('aria-pressed', bg.id === 'gradient');
   $('#uploadBg').setAttribute('aria-pressed', bg.id === 'photo');
   $('#bgName').textContent = moving ? WALL_PRESETS[bg.wall.preset] || `我的动图 · ${bg.wall.frames.length} 帧` :
-    PRESETS[bg.id] || (bg.id === 'photo' ? '我的照片' : '自定义配色');
+    PRESETS[bg.id] || (bg.id === 'photo' ? (bg.drawing ? '手绘背景' : '我的照片') :
+      Object.values(palettes).find(p => p.top === bg.top && p.bottom === bg.bottom)?.name || '自定义配色');
+  $('#drawBg').lastChild.textContent = bg.id === 'photo' && bg.drawing ? '继续手绘' : '手绘背景';
+  $('#reusePhoto').textContent = bg.drawing ? '恢复手绘背景' : '使用我的照片';
+  $('#forgetPhoto').textContent = bg.drawing ? '移除手绘' : '移除照片';
   $('#exportBg').lastChild.textContent = moving ? '保存背景首帧' : '保存背景图';
   $('#photoTools').hidden = !bg.photo; $('#reusePhoto').hidden = bg.id === 'photo';
   $('#paint').hidden = bg.id !== 'gradient'; $('#crop').hidden = bg.id !== 'photo' && !custom;
@@ -484,6 +539,7 @@ $('#wall').oninput = e => {
   if (input.id === 'wallSpeed') { bg.wall.period = +input.value; changed(); return; }
   const target = bg.id === 'motion' && input.closest('#crop') ? bg.wall : bg;
   target[input.id] = input.type === 'range' ? +input.value : input.value;
+  if (['top','bottom'].includes(input.id)) $('#bgName').textContent = '自定义配色';
   if (input.type === 'range') input.nextElementSibling.textContent = input.value + '%';
   changed(true);
 };
@@ -492,7 +548,7 @@ $('#reusePhoto').onclick = () => { state.design.bg.id = 'photo'; showBackground(
 $('#forgetPhoto').onclick = () => {
   const bg = state.design.bg;
   if (bg.id === 'photo') bg.id = 'dusk';
-  bg.photo = ''; pruneImages(); showBackground(); changed();
+  bg.photo = ''; delete bg.drawing; pruneImages(); showBackground(); changed();
 };
 $('#exportBg').onclick = () => {
   try { tell(download(canvasToBytes(background(state.design.bg, images)), '表盘背景.png', 'image/png')); }
@@ -530,6 +586,7 @@ $('#picture').onchange = async e => {
     const reduced = await loadImage(data);
     if (state !== owner || (['icon','replace'].includes(target) && editItem() !== item)) return;
     if (photo) {
+      delete state.design.bg.drawing;
       Object.assign(state.design.bg, { id: 'photo', photo: data, zoom: 100, panX: 50, panY: 50 });
       images.set(data, reduced); showBackground(); changed();
     } else if (target === 'icon' || target === 'replace') {
@@ -543,9 +600,9 @@ $('#picture').onchange = async e => {
   finally { URL.revokeObjectURL(url); }
 };
 function pruneImages() {
-  const used = new Set([...state.design.decor.flatMap(imageSources), ...(state.design.bg.wall?.frames || [])]);
+  const used = new Set([...state.design.decor.flatMap(imageSources), ...backgroundSources(state.design.bg)]);
   for (const src of images.keys()) {
-    if (src !== state.design.bg.photo && !used.has(src)) images.delete(src);
+    if (!used.has(src)) images.delete(src);
   }
 }
 
@@ -942,16 +999,27 @@ function options(choices, value) {
   return Object.entries(choices).map(([key,text]) => `<option value="${key}" ${value === key ? 'selected' : ''}>${text}</option>`).join('');
 }
 const componentNames = {text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸', shape:'基础图形', group:'组合组件'};
-const percentProps = ['opacity','zoom','panX','panY'];
+const percentProps = ['opacity','zoom','panX','panY','groupScale'];
+// 百分比是本次选中时的编辑参照，写入工程的仍是各成员实际尺寸和坐标。
+let scaleSession;
+function beginGroupScale(item,b) {
+  return {item, x:item.x, y:item.y, percent:100, ...createGroupScale(item,b)};
+}
+function scaleGroup(value) {
+  const s = scaleSession;
+  s.percent = s.apply(value); s.x = s.item.x; s.y = s.item.y;
+}
 const unit = key => key === 'angle' ? '°' : percentProps.includes(key) ? '%' : '';
 function fieldValue(key) {
   const b = editBox();
+  if (key === 'groupScale') return scaleSession?.percent ?? 100;
   if (memberIndex >= 0 && b && (key === 'x' || key === 'y')) return key === 'x' ? b.x+Math.ceil(b.width/2) : b.y;
   return editItem()[key] ?? styleDefaults[key];
 }
 const radiusLimit = o => Math.floor(Math.min(o.size,o.height)/2);
 function showProperties() {
   const pane = $('#properties'), b = editBox(), child = memberIndex >= 0;
+  scaleSession = null;
   $('#inspector').hidden = !selected; $('#catalog').hidden = !!selected;
   $('#semester').hidden = !['week', 'cards'].includes(selected) && !(selected.startsWith('custom') && usesWeek(editItem()));
   $('#classes').hidden = selected !== 'cards';
@@ -961,6 +1029,7 @@ function showProperties() {
   if (child) $('#editingMember').textContent = `组内编辑 · ${memberIndex+1} / ${layer(selected).parts.length}`;
   if (!selected) { pane.replaceChildren(); return; }
   const o = editItem(), kind = builtins[selected] ? selected : o.kind;
+  if (kind === 'group' && b && !o.locked) scaleSession = beginGroupScale(o,b);
   const title = builtins[selected] ? layerName(selected) : componentNames[kind];
   const range = (label, key, low, high) => {
     const value = Math.min(high,fieldValue(key));
@@ -983,6 +1052,8 @@ function showProperties() {
     ${kind === 'image' ? `<button id="replaceImage">替换图片</button><fieldset class="cropTools"><legend class="sr">图片裁剪</legend>
       <div class="line"><label for="imageCrop">裁剪</label><select id="imageCrop" data-prop="crop">${options(CROPS,o.crop)}</select><button class="plain" id="resetCrop">还原</button></div>
       ${range('放大取景','zoom',100,300)}${range('左右取景','panX',0,100)}${range('上下取景','panY',0,100)}</fieldset>` : ''}
+    ${scaleSession ? `<div class="groupScaleFields">${range('整体缩放','groupScale',scaleSession.min,scaleSession.max)}
+      <small>${scaleSession.min === scaleSession.max ? '已达到成员尺寸限制，可单独调整成员。' : '以本次选中时的大小为 100%，移动后重新计算。'}</small></div>` : ''}
     ${kind === 'group' ? `<p class="muted">${o.locked || o.on === false ? '先显示并解锁组合，再编辑其中一项。' : '点一项单独修改，其他成员留在原位。'}</p>
       <div class="memberButtons">${o.parts.map((part,i) => `<button data-member="${i}" ${!b || o.locked ? 'disabled' : ''}><span>${i+1} · ${esc(partName(part))}</span><small>编辑 ›</small></button>`).join('')}</div>
       <button id="ungroup" ${!b || o.locked ? 'disabled' : ''}>拆开组合</button>
@@ -1011,6 +1082,10 @@ function showProperties() {
     if ($('#frameEdit')) showFrames(false,o);
   }
   if (kind === 'image') syncCrop(o);
+  if (kind === 'group') {
+    if (scaleSession) $('#edit-groupScale').disabled = scaleSession.min === scaleSession.max;
+    syncResize();
+  }
 }
 function syncCrop(item) {
   const img = images.get(item.data), aspect = cropAspect(item,img);
@@ -1020,8 +1095,14 @@ function syncCrop(item) {
 }
 function syncPosition() {
   const b = editBox();
+  // 组合移动后重新取实际位置为基准，下一次调大小不能跳回旧位置。
+  if (b && scaleSession && editItem() === scaleSession.item &&
+      (scaleSession.x !== editItem().x || scaleSession.y !== editItem().y)) {
+    scaleSession = beginGroupScale(editItem(),b);
+  }
   for (const el of document.querySelectorAll('#properties input[type=range]')) {
     const prop = el.dataset.prop;
+    if (prop === 'groupScale' && scaleSession) { el.min = scaleSession.min; el.max = scaleSession.max; }
     if (b && prop === 'x') { el.min = b.minX; el.max = b.maxX; }
     if (b && prop === 'y') { el.min = b.minY; el.max = b.maxY; }
     if (prop === 'radius') el.max = radiusLimit(editItem());
@@ -1040,6 +1121,12 @@ $('#properties').oninput = e => {
   const el = e.target, prop = el.dataset.prop;
   if (el.id === 'fontRights') { $('#importFont').disabled = !el.checked; return; }
   if (!prop) return;
+  if (prop === 'groupScale') {
+    if (scaleSession && scaleSession.item === editItem() && editBox() && !editItem().locked) {
+      scaleGroup(+el.value); changed(true); syncPosition();
+    }
+    return;
+  }
   if (prop === 'angle') { turnTo(+el.value,true); return; }
   if (prop === 'face' && el.value.startsWith('local:')) { FontBank.choose(el.value.slice(6)); return; }
   const o = prepareEdit();
@@ -1224,7 +1311,8 @@ const grip = $('#resizeHandle');
 let sizing, sized;
 function syncResize() {
   const b = editBox();
-  grip.hidden = !b || $('#widgets').hidden || handles.inert || layer(selected).locked || !sizes[builtins[selected] ? selected : editItem().kind];
+  const groupReady = scaleSession && scaleSession.item === editItem() && scaleSession.min !== scaleSession.max;
+  grip.hidden = !b || $('#widgets').hidden || handles.inert || layer(selected).locked || (!groupReady && !sizes[builtins[selected] ? selected : editItem().kind]);
   if (!handles.inert) $('#viewHint').textContent = grip.hidden ? '点按编辑，拖动或用方向键移动' : '拖动组件移动，拖右下角缩放';
   if (grip.hidden) return;
   grip.style.left = `${100*(b.x+b.width)/W}%`;
@@ -1232,12 +1320,14 @@ function syncResize() {
 }
 function sizeStart() {
   const item = editItem(), kind = builtins[selected] ? selected : item.kind;
+  if (kind === 'group') return {item, scale:scaleSession, size:scaleSession.percent};
   const [min, max] = sizes[kind];
   let limit = kind === 'date' && !item.short ? 24 : max;
   if (kind === 'shape') limit = Math.min(max, Math.floor(item.size * (item.shape === 'line' ? 24 : 320) / item.height));
   return {item, size:item.size, height:item.height, x:fieldValue('x'), y:fieldValue('y'), min, limit};
 }
 function resizeTo(start, value) {
+  if (start.scale) { scaleGroup(Math.round(value)); draw(); syncPosition(); return; }
   const size = clamp(value,start.min,start.limit);
   if (size === start.item.size) return;
   const item = prepareEdit();
@@ -1271,6 +1361,12 @@ function endResize(e) {
   if (e.pointerId !== sizing?.id) return;
   const s = sizing; sizing = null;
   if (!sized || s.item !== editItem()) return;
+  if (s.scale) {
+    if (s.scale !== scaleSession) return;
+    if (e.type === 'pointercancel') resizeTo(s,s.size);
+    else if (s.scale.percent !== s.size) { persist(); $('#moved').textContent = `组合已缩放至 ${s.scale.percent}%`; }
+    return;
+  }
   if (e.type === 'pointercancel' || s.item.size === s.size) {
     for (const [item,old] of s.before) Object.assign(item,old);
     draw(); syncPosition(); return;
@@ -1283,11 +1379,11 @@ grip.onkeydown = e => {
   if (!step || grip.hidden || sizing) return;
   e.preventDefault();
   const start = sizeStart(); resizeTo(start,start.size+step); persist();
-  $('#moved').textContent = `组件大小 ${start.item.size} 像素`;
+  $('#moved').textContent = start.scale ? `组合已缩放至 ${start.scale.percent}%` : `组件大小 ${start.item.size} 像素`;
 };
 grip.onclick = e => {
   if (e.detail && sized) return;
-  const slider = $('#edit-size');
+  const slider = $('#edit-groupScale') || $('#edit-size');
   slider?.focus({preventScroll:true}); slider?.scrollIntoView({block:'nearest'});
 };
 
@@ -1447,7 +1543,11 @@ $('#partFile').onchange = async e => {
 function backgroundPart(bg) {
   const {id,dim,photo,top,bottom,zoom,panX,panY} = bg;
   if (id === 'motion') return {id,dim,wall:wallFields(bg.wall)};
-  if (id === 'photo') return {id,dim,photo,zoom,panX,panY};
+  if (id === 'photo') {
+    const result = {id,dim,photo,zoom,panX,panY};
+    if (bg.drawing) result.drawing = {base:bg.drawing.base,ink:bg.drawing.ink};
+    return result;
+  }
   if (id === 'gradient') return {id,dim,top,bottom};
   return {id,dim};
 }
@@ -1470,10 +1570,10 @@ async function applyAsset(payload) {
   if (payload.kind === 'background') {
     const current = state.design.bg, bg = backgroundPart(payload.bg), design = defaults();
     Object.assign(design.bg,bg); checkDesign(design);
-    const loaded = await decodeImages([bg.photo,...(bg.wall?.frames || [])]);
-    if (bg.wall) checkWallSize(bg.wall.frames,loaded);
+    const loaded = await loadDesignImages(bg);
     if (state.design.bg !== current) throw new Error('工程已切换，请重新选择背景');
     loaded.forEach((img,src) => images.set(src,img));
+    if (bg.id === 'photo') delete current.drawing;
     Object.assign(current,bg); pruneImages(); showBackground(); changed(); switchTab('wall');
   } else await insertPart(payload);
   $('#library').open = false;

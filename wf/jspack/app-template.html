@@ -95,6 +95,10 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 .hint button{padding:0;min-height:36px;width:40px;color:#364766}.hint svg{width:24px;height:24px}.hint span{margin-left:5px}.hint button:disabled{opacity:.5;cursor:default}
 #toggleTemplates{padding:0;margin-top:7px;color:var(--blue);min-height:34px;font-size:.85rem}#wallActions{margin:0}#templateList{margin-top:10px}#templateList .tile{aspect-ratio: .7}
 #templateList .tile span{padding:18px 6px 5px;text-align:center;font-size:.76rem}
+@media(max-width:540px){
+ #templateList .tile{aspect-ratio:auto;background:var(--soft)}#templateList .tile canvas{height:auto}
+ #templateList .tile span{display:block;position:static;background:none;color:var(--ink);padding:6px 2px}
+}
 @media(max-width:800px){.hint button{min-height:32px;width:36px}.hint{font-size:.73rem}.hint span{margin-left:1px}.hint svg{width:22px;height:22px}#msg{font-size:.84rem;padding:10px 14px}}
 @media(max-width:800px) and (min-height:680px){html{scroll-padding-top:calc(37dvh + 66px)}.viewer{margin-bottom:8px}}
 #addMotion{margin-top:10px;padding:9px 13px 9px 9px;width:100%;justify-content:start;gap:12px;text-align:left;white-space:normal}
@@ -238,10 +242,27 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
 .paintTools .paintBrush input{min-width:0}#paintPaperField{flex:none}#paintError:empty{display:none}
 @media(max-width:620px){
  #paintDialog{width:min(420px,calc(100% - 16px));padding:14px}.paintLayout{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:10px}
- #paintCanvas{width:min(100%,336px,44vh);width:min(100%,336px,clamp(156px,calc(66dvh - 255px),336px))}
+ #paintCanvas{width:min(100%,336px,44vh);width:min(100%,336px,clamp(150px,calc(66dvh - 270px),336px))}
  .paintTools{gap:6px}.paintTools p{font-size:.79rem}.paintTools label{font-size:.82rem}.paintTools .dialogActions{gap:7px}
 }
 @media(max-width:389px){.quickAdd svg,#partTemplates summary small{display:none}.partChoice small{font-size:.72rem}.partChoice strong,.partChoice small{margin-inline:5px}#partTemplates{padding-inline:9px}}
+/* 作品迁移只选已保存的版本；长列表在确认按钮之间滚动。 */
+.transferActions{margin:12px 0 0;gap:8px}.transferActions button{font-size:.86rem;padding-inline:6px;color:var(--blue);min-height:44px}
+#batchDialog{width:min(490px,calc(100% - 24px));max-height:94vh;max-height:94dvh}
+#batchDialog fieldset{min-inline-size:0}
+#batchDialog label,#paintDialog .inkToggle{display:flex;align-items:center;min-height:44px;gap:9px;margin:0;cursor:pointer;font-weight:500}
+#batchDialog input[type=checkbox],#paintDialog .inkToggle input{min-height:0;width:19px;height:19px}
+#batchOptions{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin-top:8px}
+#batchRows{border-block:1px solid var(--line);max-height:42vh;max-height:min(42dvh,400px);overflow:auto;overscroll-behavior:contain}
+#batchRows label{padding:8px 2px}#batchRows label+label{border-top:1px solid var(--line)}
+#batchRows img{width:35px;aspect-ratio:336/480;border-radius:7px}#batchRows span{overflow-wrap:anywhere}#batchRows small{display:block;color:#244baa}
+#batchRows label:focus-within{outline:2px solid var(--blue);outline-offset:-2px}#batchRows input{margin-right:4px}
+#batchRows label:has(:checked){background:#f6f8ff}#batchDialog .dialogActions{margin-top:14px}#batchInfo,#paintLayerHint{font-size:.81rem;text-wrap:pretty}
+#batchCount{font-size:.83rem;font-weight:500;color:var(--blue)}#batchDialog button:disabled{cursor:default}
+#galleryNote,#galleryReceipt{overflow-wrap:anywhere}#galleryReceipt{color:var(--blue)}#galleryReceipt:empty{display:none}
+#paintDialog .inkToggle{font-size:.86rem;color:#374765}.paintTitle{gap:6px}
+.groupScaleFields{padding:8px 12px;background:var(--soft);border-radius:10px;margin-block:8px 12px}.groupScaleFields small{display:block;margin:3px 0}
+#paint .paletteChoice{padding:0 5px;gap:7px;font-size:.84rem}#paint .paletteChoice i{height:24px;width:24px;border-radius:7px}
 </style>
 </head>
 <body>
@@ -419,7 +440,8 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
   </div>
 </main>
 <dialog id="paintDialog" aria-labelledby="paintTitle">
-  <h1 id="paintTitle">手绘背景</h1>
+  <div class="line paintTitle"><h1 id="paintTitle">手绘背景</h1>
+    <label class="inkToggle" for="paintShowInk"><input type="checkbox" id="paintShowInk" checked>显示笔迹</label></div>
   <div class="paintLayout">
     <canvas id="paintCanvas" width="336" height="480" aria-label="手绘区域，用手指或鼠标在底图上绘制"></canvas>
     <div class="paintTools">
@@ -429,7 +451,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
         <button id="paintEraser" aria-pressed="false">橡皮</button><label for="paintColor">笔色<input type="color" id="paintColor" value="#ffcf67"></label></div>
       <label class="paintBrush" for="paintSize">粗细<input type="range" id="paintSize" min="1" max="48" value="8"><output id="paintWidth" for="paintSize">8 px</output></label>
       <div class="trio"><button id="paintUndo">撤销</button><button id="paintRedo">重做</button><button id="paintClear">清空笔迹</button></div>
-      <p>应用后将替换工程中的照片。笔迹会与底图合并，组件仍能单独编辑。</p>
+      <p id="paintLayerHint" role="status"></p>
       <p id="paintError" role="alert"></p>
       <div class="dialogActions"><button id="paintCancel" autofocus>取消</button><button class="primary" id="paintApply">应用背景</button></div>
     </div>
@@ -445,9 +467,31 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
     <button id="draftSave">保存当前</button><button id="newProject"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新建表盘</button>
   </div>
   <div class="line"><h2>已保存</h2><small>最近更新优先</small></div>
+  <div class="pair transferActions">
+    <button id="backupProjects" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#download"/></svg>批量备份</button>
+    <button id="restoreProjects"><svg aria-hidden="true"><use href="#open"/></svg>恢复备份</button>
+    <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+  </div>
+  <p id="galleryReceipt" role="status"></p>
   <p id="galleryError" role="alert"></p><p id="galleryStatus" role="status"></p>
   <div id="projectGrid"></div>
-  <p id="galleryNote">仅保存在本机。换设备或卸载前，请用「导出工程」备份。</p>
+  <p id="galleryNote">仅保存在本机。换设备或卸载前，请先保存当前修改，再批量备份。</p>
+</dialog>
+<dialog id="batchDialog" aria-labelledby="batchTitle" aria-describedby="batchInfo">
+  <h1 id="batchTitle">批量备份</h1>
+  <p id="batchInfo"></p>
+  <fieldset id="batchControls" aria-labelledby="batchTitle">
+    <div id="batchFields" hidden>
+      <div id="batchOptions">
+        <label for="batchAll"><input type="checkbox" id="batchAll">全选</label>
+        <label for="batchSkip" id="skipOption"><input type="checkbox" id="batchSkip">跳过同名作品</label>
+        <span id="batchCount" role="status"></span>
+      </div>
+      <fieldset id="batchRows"><legend class="sr">选择作品</legend></fieldset>
+    </div>
+    <p id="batchProgress" role="status"></p><p id="batchError" role="alert"></p>
+    <div class="dialogActions"><button id="batchCancel" autofocus>取消</button><button id="batchConfirm" class="primary" disabled>备份所选</button></div>
+  </fieldset>
 </dialog>
 <dialog id="projectGuard" aria-labelledby="guardTitle">
   <h1 id="guardTitle">先保存当前表盘？</h1><p id="guardMessage"></p>
@@ -498,6 +542,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
 </script>
 <script>/*__FONTS__*/
 /*__EDITOR__*/
+/*__GROUP-SCALE__*/
 /*__PROJECTS__*/
 /*__LIBRARY__*/
 /*__PARTS__*/

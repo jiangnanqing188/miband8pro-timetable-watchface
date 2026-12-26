@@ -13,7 +13,7 @@ const root = path.resolve(wf, '..');
 const read = (p) => fs.readFileSync(p, 'utf8');
 
 let html = read(path.join(here, 'app-template.html'));
-for (const name of ['facepack', 'timetable', 'backgrounds', 'badge', 'motion', 'designer', 'fonts', 'editor', 'projects', 'library', 'parts', 'paint']) {
+for (const name of ['facepack', 'timetable', 'backgrounds', 'badge', 'motion', 'designer', 'fonts', 'editor', 'group-scale', 'projects', 'library', 'parts', 'paint']) {
   const marker = `/*__${name.toUpperCase()}__*/`;
   if (!html.includes(marker)) throw new Error(`模板缺少 ${marker}`);
   html = html.replace(marker, () => read(path.join(here, name + '.js')));

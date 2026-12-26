@@ -4,7 +4,7 @@
 
 ## 打开新版
 
-- **已有构建文件**：用现代浏览器打开 `out/kebiao-app.html`，或将 `out/kebiao-app.apk` 传到 Android 手机安装。两端均在本地处理。不同浏览器和 App 不会自动同步，请用「导出工程 / 导入工程」换设备。
+- **已有构建文件**：用现代浏览器打开 `out/kebiao-app.html`，或将 `out/kebiao-app.apk` 传到 Android 手机安装。两端均在本地处理，不会自动同步。迁移单张用「导出工程 / 导入工程」，多张用「我的表盘 → 批量备份 / 恢复备份」。
 - **从源码开始**：在仓库根目录运行 `node wf/jspack/bundle.mjs`，再直接打开生成的 `out/kebiao-app.html`。构建 HTML 只需 Node.js，不需要启动服务器。
 - **旧版本**：[Pages 网页](https://jiangnanqing188.github.io/miband8pro-timetable-watchface/) 和 [v1.0 APK](https://github.com/jiangnanqing188/miband8pro-timetable-watchface/releases/tag/v1.0) 不随这次源码修改更新。可用「导入工程」读取旧版 `课表备份.json`。
 
@@ -18,21 +18,21 @@
 
 **想下次接着做？** 点顶栏「保存」给作品命名，下次从「我的表盘」按缩略图打开。可更新原作、另存副本、改名或删除。自动草稿只有一份，不会覆盖已保存的作品。已有的工程 JSON 请先导入再保存，换设备前请另行导出备份。[管理多张表盘](手机App说明.md#我的表盘)。
 
-**1.8 新增手绘背景、六款组件模板、拖动缩放和多选排列。** 手绘只合成静态底图，不把预览中的时间和课表画进去。组件模板不会替换整张表盘，添加后可直接改文字、样式和数据源。[手绘操作](手机App说明.md#手绘背景) · [组件模板](手机App说明.md#组件模板库)。
+**1.9 支持批量备份、组合整体缩放和手绘续画。** 先保存，再勾选作品备份。恢复时同名另存副本或跳过，不覆盖原作。选中组合可拖右下角一起改大小。新手绘的笔迹和底图分开保存，重开后还能擦改。新增「杏桃晨光」「深海蓝调」两套可编辑的表盘模板，也可只取渐变配色。[批量迁移](手机App说明.md#批量备份和恢复) · [手绘操作](手机App说明.md#手绘背景) · [组件模板](手机App说明.md#组件模板库)。
 
 可以放大画布、旋转文字 / 图片 / 图形、原位换图、直接编辑组内成员，给收藏改名和分类。也可导入自有或获授权的 TTF / OTF 字体。字体文件只存本机，不随工程、组件或 `.face` 分发；换设备需重新导入同一文件。支持旧工程和收藏。自制组件共 6 个名额，组合按成员数计算。[摆放和管理组件](手机App说明.md#摆放组件) · [制作可复用的组件](手机App说明.md#做一枚可复用的组件) · [管理本机字体](手机App说明.md#导入与管理本机字体)。
 
 **动态背景和动图贴纸可同时播放。** 「添加动图 → 单图做动作」能让一张人物图呼吸、蹦跳或摇摆，也可以导入 GIF、动态 WebP 或多张图片。背景最多 6 帧，贴纸最多 16 帧、长边 160 像素，两层可独立调速，默认亮屏播一次。动态背景表盘设有 4 MiB 的软件试用上限，并非设备规格。已验证浏览器和包内 Lua 模拟，手环安装、播放、内存和耗电仍需实测。[动图导入和帧编辑](手机App说明.md#制作动图贴纸)。
 
-只分享人物或组合用「保存组件」，裁剪过的图片贴纸只导出取景后的 PNG。只分享动画背景用「保存背景包」。**完整工程和本机收藏会保留贴纸裁剪前的图片；工程还可能含私人照片、隐藏组件、保留的背景帧和隐藏课程。** 分享前请检查文件内容，素材库不会随工程一起导出。
+只分享人物或组合用「保存组件」，裁剪过的图片贴纸只导出取景后的 PNG。只分享动画背景用「保存背景包」。**工程和批量备份可能含手绘笔迹下的底图、裁剪前的贴纸、私人照片、隐藏组件、保留的背景帧和隐藏课程。** 不要靠涂画遮盖隐私。只分享手绘效果用「保存背景图」。素材库和字体文件不会随作品导出。
 
 时间按北京时间（UTC+8）显示，手环使用 `os.time()`，唤醒和运行时每 60 秒刷新。详见 [使用与备份说明](手机App说明.md)。旧版 Python 面板、相册静态图和电脑 Lua 打包路线保留在下文。
 
 ## 开发与验证
 
-`wf/jspack/app-template.html` 和 `editor.js` 负责界面及本地文件，`paint.js` 处理手绘，`parts.js` 提供可编辑组件模板，`library.js` 与 `fonts.js` 分别管理本机素材和授权字体（IndexedDB），`motion.js` 负责内置动效与拆帧，`backgrounds.js`、`badge.js`、`designer.js` 负责绘制与打包资源，`timetable.js` 处理课表和 Lua 数据，`facepack.js` 写入二进制。手环逻辑 `wf/app/lua/main.lua` 也供电脑端 `wf/make_project.py` 使用。
+`wf/jspack/app-template.html` 和 `editor.js` 负责界面及本地文件，`paint.js` 处理分层手绘，`group-scale.js` 处理组合缩放，`parts.js` 提供可编辑组件模板，`library.js` 与 `fonts.js` 分别管理本机素材和授权字体（IndexedDB），`motion.js` 负责内置动效与拆帧，`backgrounds.js`、`badge.js`、`designer.js` 负责绘制与打包资源，`timetable.js` 处理课表和 Lua 数据，`facepack.js` 写入二进制。手环逻辑 `wf/app/lua/main.lua` 也供电脑端 `wf/make_project.py` 使用。
 
-`wf/jspack/projects.js` 管理命名作品，浏览器使用独立 IndexedDB，Android 通过 `KebiaoBridge.java` 和 `ProjectStore.java` 写入 App 私有目录。列表只读元数据与缩略图；修改、删除校验版本。作品编号与版本只在本机使用，不写入工程文件。只测文件层可用 JDK 在临时目录运行：
+`wf/jspack/projects.js` 管理命名作品和批量迁移，浏览器使用独立 IndexedDB，Android 通过 `KebiaoBridge.java` 和 `ProjectStore.java` 写入 App 私有目录。列表只读元数据与缩略图；修改、删除校验版本。备份只含作品名和工程，不沿用原库编号、版本或缩略图。浏览器整批新增用同一事务；Android 逐份新增，出错时按版本尝试撤回本批写入，不保证进程中断时整批回滚。只测文件层可用 JDK 在临时目录运行：
 
 ```bash
 classes=$(mktemp -d)
@@ -53,6 +53,9 @@ node wf/jspack/test_basics.mjs           # 可选：Chrome 裁剪分享、组合
 node wf/jspack/test_tools.mjs            # 可选：Chrome 缩放平移、旋转与封面像素、换图、组内编辑、分类和字体
 node wf/jspack/test_projects.mjs         # 可选：Chrome 作品库、切换保护、跨窗口冲突及模拟安卓桥接
 node wf/jspack/test_creation.mjs         # 可选：Chrome 手绘像素、模板读数、重开实包、拖动缩放与多选排列
+node wf/jspack/test_backup.mjs           # 可选：批量迁移、重名、跨窗口冲突、损坏文件及模拟安卓写入失败
+node wf/jspack/test_group_scale.mjs      # 可选：整组缩放、贴边、触控取消、重开与拆开前后实包一致
+node wf/jspack/test_ink.mjs              # 可选：分层手绘、重新取景、擦除与重开、旧版兼容及导出像素
 node wf/jspack/test_pack.mjs             # 可选：与已有 Java 参考包逐字节比对
 ```
 
