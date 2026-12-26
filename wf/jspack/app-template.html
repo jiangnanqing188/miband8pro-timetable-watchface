@@ -211,6 +211,37 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
  .projectIntro div{flex-basis:calc(100% - 76px)}.projectIntro button{flex:1;padding-inline:6px}
  #projectGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px}.projectName{font-size:.86rem}.projectOpen small{font-size:.71rem}
 }
+.resizePlane{position:absolute;width:88%;aspect-ratio:336/480;pointer-events:none;z-index:3}
+.zoomed .resizePlane{width:100%}
+#resizeHandle{position:absolute;pointer-events:auto;width:44px;min-height:44px;transform:translate(-20%,-20%);background:transparent;border:0;padding:0;cursor:nwse-resize;touch-action:none;-webkit-user-select:none;user-select:none}
+#resizeHandle svg{position:absolute;inset:0 auto auto 0;width:22px;height:22px;padding:2px;border-radius:50%;border:1.5px solid white;background:var(--blue);color:white;box-shadow:0 1px 4px #0a17325c}
+#resizeHandle:focus-visible svg,#resizeHandle:active svg{background:#153ebc;outline:2px solid white}
+#partTemplates{margin:0 0 14px;border:1px solid #d9e2ff;border-radius:12px;padding-inline:13px;background:#f5f8ff}
+#partTemplates summary{font-size:.91rem;color:var(--blue);min-height:48px}#partTemplates summary small{margin-left:7px}
+#partChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.partChoice{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;text-align:left;white-space:normal;padding:0 0 8px;overflow:hidden}
+.partChoice canvas{width:100%;height:auto;margin-bottom:4px}.partChoice strong,.partChoice small{margin-inline:9px}.partChoice small{font-size:.76rem}
+#partNote{font-size:.81rem;margin:10px 0 14px;color:var(--muted)}#groupCount{margin-left:7px}
+#groupMembers label:has(:checked){color:var(--blue);font-weight:600}#groupMembers .unavailable,#groupMembers :disabled{cursor:not-allowed}
+#groupMembers label{min-width:0}#groupMembers span{font-size:.82rem}#groupMembers input{flex:none}
+#distribute{gap:6px;margin:6px 0 10px}#distribute button{min-height:44px;font-size:.84rem;padding-inline:2px}
+#distribute button:disabled{cursor:default}#groupHelp{font-size:.8rem;margin:8px 0;color:var(--muted)}
+#paintDialog{width:min(692px,calc(100% - 24px));max-height:95vh;max-height:95dvh;padding:20px}
+.paintLayout{display:grid;grid-template-columns:minmax(0,336px) minmax(250px,1fr);align-items:center;gap:22px;margin-top:14px}
+#paintCanvas{display:block;width:100%;height:auto;margin:auto;touch-action:none;cursor:crosshair;border-radius:6px;box-shadow:0 0 0 1px var(--line);-webkit-user-select:none;user-select:none}
+.paintTools{min-width:0;display:grid;gap:10px}.paintTools label,.paintTools .pair,.paintTools p,.paintTools .dialogActions{margin:0}
+.paintTools .pair,.paintTools .trio{gap:7px}.paintTools .trio{margin:0}.paintTools button{padding:0 6px}
+.paintTools [aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:var(--tint)}.paintTools button:disabled{cursor:default}
+.paintTools .line{gap:7px}.paintTools label{display:flex;align-items:center;gap:8px;white-space:nowrap;min-width:0}
+.paintTools .line>label:first-child,#paintPen,#paintEraser{flex:1}
+.paintTools select{flex:1;padding-inline:5px;font-size:.88rem}.paintTools input{min-height:44px}.paintTools .paintBrush{display:grid;grid-template-columns:auto minmax(0,1fr) 3em}.paintTools output{text-align:right}
+.paintTools .paintBrush input{min-width:0}#paintPaperField{flex:none}#paintError:empty{display:none}
+@media(max-width:620px){
+ #paintDialog{width:min(420px,calc(100% - 16px));padding:14px}.paintLayout{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:10px}
+ #paintCanvas{width:min(100%,336px,44vh);width:min(100%,336px,clamp(156px,calc(66dvh - 255px),336px))}
+ .paintTools{gap:6px}.paintTools p{font-size:.79rem}.paintTools label{font-size:.82rem}.paintTools .dialogActions{gap:7px}
+}
+@media(max-width:389px){.quickAdd svg,#partTemplates summary small{display:none}.partChoice small{font-size:.72rem}.partChoice strong,.partChoice small{margin-inline:5px}#partTemplates{padding-inline:9px}}
 </style>
 </head>
 <body>
@@ -245,6 +276,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
 <symbol id="motionIcon" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 8h18M7 4v4m5-4v4m5-4v4m-7 3 5 3-5 3z"/></symbol>
 <symbol id="playIcon" viewBox="0 0 24 24"><path d="M6 4 19 12 6 20Z"/></symbol>
 <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+<symbol id="penIcon" viewBox="0 0 24 24"><path d="M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-7 2Zm9-9 5 5M4 15l5 5"/></symbol>
 </defs></svg>
 <header><div class="shell head">
   <div class="brand"><svg class="logo" aria-hidden="true"><use href="#watch"/></svg><div class="brandText"><h1>表盘工坊</h1><span class="model">小米手环 8 Pro</span></div></div>
@@ -264,6 +296,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
       <button class="reset" id="resetLayout" aria-label="重置位置" title="将可见且未锁定的组件移回默认位置"><svg aria-hidden="true"><use href="#reset"/></svg>重置位置</button>
       <div id="stageView" role="region" aria-label="画布视窗"><div class="watch"><div class="strap"></div><div class="case"></div>
         <div class="screen"><canvas id="pv" width="336" height="480" aria-label="手环表盘预览"></canvas><div id="handles"></div></div>
+        <div class="resizePlane"><button id="resizeHandle" hidden aria-label="调整组件大小，方向键向右或向上放大，向左或向下缩小" title="拖动缩放，方向键微调，点按定位大小滑杆"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5 19 19M5 14V5h9M10 19h9v-9"/></svg></button></div>
       </div></div>
       <span class="res">336 × 480 px</span>
     </div>
@@ -292,9 +325,10 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
         </div><span class="muted" id="bgName"></span></div>
         <div id="stillChoices">
         <div id="presets" class="grid"></div>
-        <div class="pair">
+        <div class="pair quickAdd">
           <button id="uploadBg"><svg aria-hidden="true"><use href="#upload"/></svg>导入照片</button>
           <button id="gradient"><svg aria-hidden="true"><use href="#palette"/></svg>自定义配色</button>
+          <button id="drawBg" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#penIcon"/></svg>手绘背景</button>
         </div>
         <div class="line" id="photoTools" hidden>
           <button class="plain" id="reusePhoto">使用我的照片</button><button class="plain danger" id="forgetPhoto">移除照片</button>
@@ -331,11 +365,17 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
       <section id="widgets" class="pane" hidden>
         <div id="catalog">
         <div class="line"><h2>表盘组件</h2><span class="muted">点名称编辑，点锁固定位置</span></div>
+        <details id="partTemplates"><summary>组件模板库<small>点选添加，再改样式</small></summary>
+          <div id="partChoices"></div><p id="partNote" role="status"></p>
+        </details>
         <div id="layers"></div>
-        <details id="groupTools" hidden><summary>组合多个组件</summary>
-          <p class="muted">勾选至少两项，预览会标出选中位置。组合放在所选项的最上层。</p>
-          <fieldset><legend class="sr">选择组合成员</legend><div id="groupMembers"></div></fieldset>
+        <details id="groupTools"><summary>多选对齐与组合<small id="groupCount"></small></summary>
+          <p class="muted">选两项即可对齐，选三项可以等距排列。放不下时会尝试向两边铺开。</p>
+          <fieldset><legend class="sr">选择要排列或组合的组件</legend><div id="groupMembers"></div></fieldset>
+          <div class="alignTools" id="multiAlign"></div>
+          <div class="pair" id="distribute"><button data-arrange="gapX">横向等距</button><button data-arrange="gapY">纵向等距</button></div>
           <button id="makeGroup" disabled>组合所选</button>
+          <p id="groupHelp" role="status">文字、图片、图形和自制数据组件可以组合。</p>
         </details>
         <div class="pair quickAdd">
           <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
@@ -378,6 +418,23 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
     <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图贴纸为 167200917，动态背景为 167200918，相同 ID 会替换旧表盘。点「保存」可在「我的表盘」继续编辑；换设备请用「导出工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
   </div>
 </main>
+<dialog id="paintDialog" aria-labelledby="paintTitle">
+  <h1 id="paintTitle">手绘背景</h1>
+  <div class="paintLayout">
+    <canvas id="paintCanvas" width="336" height="480" aria-label="手绘区域，用手指或鼠标在底图上绘制"></canvas>
+    <div class="paintTools">
+      <div class="line"><label for="paintBase">底图<select id="paintBase"><option value="current">当前背景</option><option value="solid">纯色</option></select></label>
+        <label id="paintPaperField" for="paintPaper" hidden>底色<input type="color" id="paintPaper" value="#172343"></label></div>
+      <div class="line"><button id="paintPen" aria-pressed="true"><svg aria-hidden="true"><use href="#penIcon"/></svg>画笔</button>
+        <button id="paintEraser" aria-pressed="false">橡皮</button><label for="paintColor">笔色<input type="color" id="paintColor" value="#ffcf67"></label></div>
+      <label class="paintBrush" for="paintSize">粗细<input type="range" id="paintSize" min="1" max="48" value="8"><output id="paintWidth" for="paintSize">8 px</output></label>
+      <div class="trio"><button id="paintUndo">撤销</button><button id="paintRedo">重做</button><button id="paintClear">清空笔迹</button></div>
+      <p>应用后将替换工程中的照片。笔迹会与底图合并，组件仍能单独编辑。</p>
+      <p id="paintError" role="alert"></p>
+      <div class="dialogActions"><button id="paintCancel" autofocus>取消</button><button class="primary" id="paintApply">应用背景</button></div>
+    </div>
+  </div>
+</dialog>
 <dialog id="projectGallery" aria-labelledby="galleryTitle">
   <div class="line"><h1 id="galleryTitle">我的表盘 <span id="projectCount"></span></h1>
     <button class="plain" id="galleryClose" aria-label="关闭我的表盘" autofocus><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -443,6 +500,8 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
 /*__EDITOR__*/
 /*__PROJECTS__*/
 /*__LIBRARY__*/
+/*__PARTS__*/
+/*__PAINT__*/
 start();</script>
 </body>
 </html>

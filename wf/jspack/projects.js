@@ -7,7 +7,7 @@ const Projects = (() => {
   const maxBytes = 8 * 1024 * 1024;
   let current, savedRaw, editing, asCopy;
 
-  const dialogs = [remove, manage, save, guard, gallery];
+  const dialogs = [remove, manage, save, guard, gallery, $('#paintDialog')];
   if (typeof window.KebiaoApp?.setProjectDialogOpen === 'function') {
     const watcher = new MutationObserver(() => window.KebiaoApp.setProjectDialogOpen(dialogs.some(d => d.open)));
     for (const dialog of dialogs) watcher.observe(dialog, {attributeFilter:['open']});

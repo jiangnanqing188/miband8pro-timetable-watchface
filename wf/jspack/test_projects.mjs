@@ -311,6 +311,11 @@ async function testBridge() {
     };
   });
   await p.goto(url); await p.tap('[data-bg=moon]'); await p.waitForSelector('#warning');
+  await p.tap('#drawBg'); await p.waitForFunction(() => window.KebiaoApp.open);
+  await p.tap('#paintCanvas'); await p.evaluate(() => Projects.back());
+  await p.waitForFunction(() => !window.KebiaoApp.open);
+  assert(await p.isHidden('#paintDialog'));
+  assert.equal(await p.getAttribute('[data-bg=moon]','aria-pressed'),'true');
   await p.tap('#saveProject'); await p.fill('#faceName','月光'); await p.tap('#confirmSave');
   await p.waitForFunction(() => window.KebiaoApp.meta?.name === '月光' && !window.KebiaoApp.open);
   await p.tap('[data-bg=mist]'); await p.tap('#openProjects');

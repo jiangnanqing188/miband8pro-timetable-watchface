@@ -119,6 +119,7 @@ function switchTab(id) {
     h.classList.toggle('selected', id === 'widgets' && h.dataset.key === selected);
     if (id !== 'widgets') h.classList.remove('groupMember');
   }
+  syncResize();
 }
 for (const btn of document.querySelectorAll('[data-tab]')) btn.onclick = () => {
   if (btn.dataset.tab === 'widgets') selectLayer(''); else switchTab('wall');
@@ -291,6 +292,7 @@ function draw() {
     if (memberIndex >= 0) { memberIndex = -1; showProperties(); }
     live.textContent = '预览已暂停'; live.classList.add('paused');
     $('#curWeek').textContent = '';
+    syncResize(); showGroupSelection();
     return;
   }
   live.textContent = '实时预览'; live.classList.remove('paused');
@@ -315,6 +317,8 @@ function draw() {
     Object.assign(el.style, { left: `${100*b.x/W}%`, top: `${100*b.y/H}%`, width: `${100*b.width/W}%`,
       height: `${100*b.height/H}%`, zIndex: child ? 17 : layer(key).kind === 'motion' ? 8 : key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
   }
+  syncResize();
+  if ($('#groupTools').open && !selected) showGroupSelection();
 }
 function changed(continuous = false) {
   draw();
@@ -596,27 +600,43 @@ function artThumb(item) {
   return thumb;
 }
 function renderGroupChoices() {
-  const choices = state.design.decor.map((item,i) => ({item,i})).filter(({item}) => combinable.includes(item.kind));
-  $('#groupTools').hidden = choices.length < 2;
-  $('#groupMembers').innerHTML = choices.reverse().map(({item,i}) => {
-    const reason = item.on === false ? '已隐藏' : item.locked ? '已锁定' : '';
-    return `<label class="choice ${reason ? 'unavailable' : ''}" for="member${i}">
-      <input type="checkbox" id="member${i}" value="${i}" ${reason ? 'disabled' : ''}>
-      <span>${reason ? reason+' · ' : ''}${esc(layerName('custom'+i))}</span></label>`;
+  const keys = [...document.querySelectorAll('#layers [data-layer]')].map(el => el.dataset.layer);
+  $('#groupMembers').innerHTML = keys.map(key => {
+    const id = 'member' + (builtins[key] ? key : key.slice(6));
+    return `<label class="choice" for="${id}"><input type="checkbox" id="${id}" value="${key}"><span></span></label>`;
   }).join('');
   showGroupSelection();
 }
+const picked = () => [...document.querySelectorAll('#groupMembers :checked')].map(el => el.value);
 function showGroupSelection() {
-  const checked = [...document.querySelectorAll('#groupMembers :checked')].map(el => 'custom'+el.value);
-  $('#makeGroup').disabled = checked.length < 2;
+  for (const el of document.querySelectorAll('#groupMembers input')) {
+    const item = layer(el.value);
+    if (!item) { el.checked = false; el.disabled = true; continue; }
+    const reason = item.on === false ? '已隐藏' : item.locked ? '已锁定' : !boxes[el.value] ? '未显示' : '';
+    el.disabled = !!reason;
+    if (reason) el.checked = false;
+    el.parentElement.classList.toggle('unavailable', !!reason);
+    const label = builtins[el.value] ? layerName(el.value) : `${Number(el.value.slice(6))+1} · ${layerName(el.value)}`;
+    el.nextElementSibling.textContent = (reason ? reason + ' · ' : '') + label;
+    el.parentElement.title = el.nextElementSibling.textContent;
+  }
+  const checked = picked(), canGroup = checked.every(key => !builtins[key] && combinable.includes(layer(key).kind));
+  $('#groupCount').textContent = checked.length ? `已选 ${checked.length} 项` : '';
+  $('#makeGroup').disabled = checked.length < 2 || !canGroup;
+  $('#groupHelp').textContent = canGroup ? '文字、图片、图形和自制数据组件可以组合。组合放在所选项的最上层。' : '所选项可以排列。内置读数、课表、动图和已有组合不能再组合。';
+  for (const btn of document.querySelectorAll('[data-arrange]')) {
+    btn.disabled = checked.length < (btn.dataset.arrange.startsWith('gap') ? 3 : 2);
+  }
   for (const h of $('#handles').children) {
-    h.classList.toggle('groupMember', $('#groupTools').open && !$('#widgets').hidden && checked.includes(h.dataset.key));
+    h.classList.toggle('groupMember', !selected && $('#groupTools').open && !$('#widgets').hidden && checked.includes(h.dataset.key));
   }
 }
 $('#groupMembers').onchange = showGroupSelection;
 $('#groupTools').ontoggle = showGroupSelection;
 $('#makeGroup').onclick = () => {
-  const indices = [...document.querySelectorAll('#groupMembers :checked')].map(input => +input.value).reverse();
+  const keys = picked();
+  if (keys.some(key => builtins[key])) return;
+  const indices = keys.map(key => +key.slice(6)).sort((a,b) => a-b);
   const decor = state.design.decor, parts = indices.map(i => decor[i]);
   if (parts.length < 2 || parts.some(o => !combinable.includes(o.kind) || o.locked || o.on === false)) return;
   const group = {kind:'group',parts};
@@ -880,6 +900,43 @@ $('#motionFile').onchange = async e => {
   }
 };
 const alignments = { minX:'靠左', centerX:'水平居中', maxX:'靠右', minY:'靠上', centerY:'垂直居中', maxY:'靠下' };
+$('#multiAlign').innerHTML = Object.entries(alignments).map(([id,label]) =>
+  `<button data-arrange="${id}">${icon(id)}${label}</button>`).join('');
+// 只移动选中的顶层锚点。使用预览的可见外框（含旋转），限制仍取最长日期、两张课卡等安全范围。
+function arrange(action) {
+  const keys = picked(), gap = action.startsWith('gap'), axis = action.slice(-1), prop = axis.toLowerCase();
+  if (keys.length < (gap ? 3 : 2) || keys.some(k => !boxes[k] || layer(k).locked)) return;
+  const rows = keys.map(key => {
+    const item = layer(key), b = boxes[key], start = b[prop], length = axis === 'X' ? b.width : b.height;
+    const offset = item[prop] - start;
+    return {item, start, length, offset, min:b['min'+axis]-offset, max:b['max'+axis]-offset};
+  });
+  const first = Math.min(...rows.map(r => r.start)), last = Math.max(...rows.map(r => r.start+r.length));
+  if (gap) {
+    rows.sort((a,b) => a.start+a.length/2 - b.start-b.length/2);
+    const total = rows.reduce((n,r) => n+r.length,0), end = rows[rows.length-1];
+    const expand = last-first < total;
+    let cursor = expand ? rows[0].min : first;
+    const space = (expand ? end.max+end.length : last) - cursor - total;
+    if (space < 0) return tell('这个方向放不下，请缩小组件或减少选择。',true);
+    // 累计理想间距后取整，避免像素余数逐个累积到最后一项。
+    rows.forEach((r,i) => { r.to = Math.round(cursor + i*space/(rows.length-1)); cursor += r.length; });
+  } else {
+    const factor = action.startsWith('min') ? 0 : action.startsWith('max') ? 1 : .5;
+    for (const r of rows) r.to = Math.round(first+(last-first-r.length)*factor);
+  }
+  // 必要时整体平移；若各项的可移动区间不相交，保持原样，不逐项夹紧破坏对齐。
+  const low = Math.max(...rows.map(r => r.min-r.to)), high = Math.min(...rows.map(r => r.max-r.to));
+  if (low > high) return tell('没有足够的安全空间，请调整大小或减少选择。',true);
+  const shift = clamp(0,low,high);
+  if (rows.every(r => r.start === r.to+shift)) return tell('所选组件已按此方式排列');
+  for (const r of rows) r.item[prop] = r.to+shift+r.offset;
+  changed(); $('#moved').textContent = `已排列 ${rows.length} 个组件`;
+}
+$('#groupTools').onclick = e => {
+  const btn = e.target.closest('[data-arrange]');
+  if (btn) arrange(btn.dataset.arrange);
+};
 function centerY(b) { return Math.round((H - b.height) / 2); }
 function options(choices, value) {
   return Object.entries(choices).map(([key,text]) => `<option value="${key}" ${value === key ? 'selected' : ''}>${text}</option>`).join('');
@@ -1093,6 +1150,7 @@ function setPan(on) {
   stageView.classList.toggle('panning',on); handles.inert = on;
   panMode.setAttribute('aria-pressed',on);
   $('#viewHint').textContent = on ? '拖动画布，再点平移恢复编辑' : '点按编辑，拖动或用方向键移动';
+  syncResize();
 }
 panMode.onclick = () => setPan(!stageView.classList.contains('panning'));
 viewZoom.onchange = () => {
@@ -1103,7 +1161,7 @@ viewZoom.onchange = () => {
 };
 let panStart;
 stageView.onpointerdown = e => {
-  if (e.pointerType !== 'mouse' || e.button || viewZoom.value === '1' || e.target.closest('.handle')) return;
+  if (e.pointerType !== 'mouse' || e.button || viewZoom.value === '1' || e.target.closest('.handle,#resizeHandle')) return;
   panStart = {x:stageView.scrollLeft+e.clientX,y:stageView.scrollTop+e.clientY,id:e.pointerId};
   stageView.classList.add('grabbing'); stageView.setPointerCapture(e.pointerId);
 };
@@ -1115,7 +1173,7 @@ stageView.onlostpointercapture = e => {
   if (e.pointerId === panStart?.id) { panStart = null; stageView.classList.remove('grabbing'); }
 };
 handles.onpointerdown = e => {
-  if (e.button !== 0 || !e.isPrimary || !e.target.dataset.key) return;
+  if (sizing || e.button !== 0 || !e.isPrimary || !e.target.dataset.key) return;
   const key = e.target.dataset.key, item = layer(key), rect = handles.getBoundingClientRect();
   if (item.locked) return;
   const child = memberIndex >= 0 && key === selected;
@@ -1160,6 +1218,78 @@ handles.onkeydown = e => {
   $('#moved').textContent = `${layerName(key)}已移动`;
 };
 handles.onkeyup = e => { if (saveTimer && e.key.startsWith('Arrow')) persist(); };
+
+// 手柄在屏幕圆角裁切之外，不参与画布合成。缩放按起点的像素比例计算，不累计每帧的舍入误差。
+const grip = $('#resizeHandle');
+let sizing, sized;
+function syncResize() {
+  const b = editBox();
+  grip.hidden = !b || $('#widgets').hidden || handles.inert || layer(selected).locked || !sizes[builtins[selected] ? selected : editItem().kind];
+  if (!handles.inert) $('#viewHint').textContent = grip.hidden ? '点按编辑，拖动或用方向键移动' : '拖动组件移动，拖右下角缩放';
+  if (grip.hidden) return;
+  grip.style.left = `${100*(b.x+b.width)/W}%`;
+  grip.style.top = `${100*(b.y+b.height)/H}%`;
+}
+function sizeStart() {
+  const item = editItem(), kind = builtins[selected] ? selected : item.kind;
+  const [min, max] = sizes[kind];
+  let limit = kind === 'date' && !item.short ? 24 : max;
+  if (kind === 'shape') limit = Math.min(max, Math.floor(item.size * (item.shape === 'line' ? 24 : 320) / item.height));
+  return {item, size:item.size, height:item.height, x:fieldValue('x'), y:fieldValue('y'), min, limit};
+}
+function resizeTo(start, value) {
+  const size = clamp(value,start.min,start.limit);
+  if (size === start.item.size) return;
+  const item = prepareEdit();
+  item.size = size; item.x = start.x; item.y = start.y;
+  if (item.kind === 'shape') item.height = Math.max(1,Math.round(start.height*size/start.size));
+  if (memberIndex >= 0) anchorGroup(layer(selected));
+  draw(); syncPosition();
+}
+grip.onpointerdown = e => {
+  if (e.button || !e.isPrimary || drag || sizing || grip.hidden) return;
+  if (saveTimer) persist();
+  const b = editBox(), group = layer(selected);
+  sized = false;
+  sizing = {...sizeStart(), id:e.pointerId, clientX:e.clientX, clientY:e.clientY,
+    rect:handles.getBoundingClientRect(), dx:b.width/2, dy:b.height,
+    // 组内缩放会重算整组锚点。取消手势时还原原始参考坐标，而不重写工程。
+    before:(memberIndex < 0 ? [group] : [group,...group.parts]).map(item => [item,{...item}])};
+  grip.setPointerCapture(e.pointerId);
+};
+grip.onpointermove = e => {
+  const s = sizing;
+  if (e.pointerId !== s?.id || grip.hidden || s.item !== editItem()) return;
+  const x = e.clientX-s.clientX, y = e.clientY-s.clientY;
+  if (!sized && Math.hypot(x,y) < 3) return;
+  sized = true;
+  // 组件用上沿中点定位。把手势投影到从锚点到右下角的对角线，旋转后同样按可见外框操作。
+  const ratio = (x*W/s.rect.width*s.dx + y*H/s.rect.height*s.dy) / (s.dx*s.dx+s.dy*s.dy);
+  resizeTo(s, s.size*(1+ratio));
+};
+function endResize(e) {
+  if (e.pointerId !== sizing?.id) return;
+  const s = sizing; sizing = null;
+  if (!sized || s.item !== editItem()) return;
+  if (e.type === 'pointercancel' || s.item.size === s.size) {
+    for (const [item,old] of s.before) Object.assign(item,old);
+    draw(); syncPosition(); return;
+  }
+  persist(); $('#moved').textContent = `组件大小已调整为 ${s.item.size} 像素`;
+}
+grip.onpointercancel = grip.onlostpointercapture = endResize;
+grip.onkeydown = e => {
+  const step = {ArrowLeft:-1, ArrowDown:-1, ArrowRight:1, ArrowUp:1}[e.key];
+  if (!step || grip.hidden || sizing) return;
+  e.preventDefault();
+  const start = sizeStart(); resizeTo(start,start.size+step); persist();
+  $('#moved').textContent = `组件大小 ${start.item.size} 像素`;
+};
+grip.onclick = e => {
+  if (e.detail && sized) return;
+  const slider = $('#edit-size');
+  slider?.focus({preventScroll:true}); slider?.scrollIntoView({block:'nearest'});
+};
 
 // 课表是可选组件。用两个节次下拉框表示连堂课，不在键入时猜测一个区间。
 function renderForms() {
