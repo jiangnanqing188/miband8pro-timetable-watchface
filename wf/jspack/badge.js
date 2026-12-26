@@ -34,7 +34,7 @@ const Badge = {
     if (item.data && !img) throw new Error('自制数据组件的图标未加载');
     const scale = img ? Math.round(w * .12) / Math.max(img.width, img.height) : 0;
     const iw = img ? img.width * scale : 0, gap = img && title ? Math.round(w * .03) : 0;
-    ctx.font = `600 ${Math.round(w * .09)}px ${FONT}`;
+    ctx.font = fontFor(item,Math.round(w * .09),600);
     const max = w * (item.shape === 'pill' ? .74 : .86) - iw - gap;
     const left = (w - iw - gap - Math.min(max, ctx.measureText(title).width)) / 2;
     if (img) {

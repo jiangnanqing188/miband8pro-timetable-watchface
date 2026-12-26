@@ -4,7 +4,10 @@ const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[ch]));
 const STORAGE = 'kebiao-studio-v1';
 const builtins = { clock: ['时间', 'clockIcon'], date: ['日期', 'calendar'], week: ['教学周', 'calendar'], cards: ['课表', 'layersIcon'] };
-const sizes = { clock: [34, 112], date: [16, 34], week: [16, 36], text: [14, 60], image: [28, 300], badge: [150, 300], motion: [28, Motion.maxSide] };
+const sizes = { clock: [34, 112], date: [16, 34], week: [16, 36], text: [14, 60], image: [28, 300], badge: [150, 300], motion: [28, Motion.maxSide], shape:[8,320] };
+const lettering = ['clock','date','week','text','badge'];
+const combinable = ['text','image','shape','badge'];
+const styleDefaults = {opacity:100, zoom:100, panX:50, panY:50, radius:18};
 function initial() {
   const { date: now } = beijingNow();
   return {
@@ -92,6 +95,8 @@ function layer(key) {
 function layerName(key) {
   if (builtins[key]) return builtins[key][0];
   const item = layer(key);
+  if (item.kind === 'shape') return SHAPES[item.shape];
+  if (item.kind === 'group') return `组合 · ${item.parts.length} 项`;
   if (item.kind === 'badge') return item.text || Badge.sources[item.source];
   if (item.kind === 'motion') return '动图 · ' + (Motion.presets[item.preset] || (item.frames.length === 1 ? Motion.poses[item.pose] : `${item.frames.length} 帧`));
   return item.kind === 'image' ? '图片贴纸' : item.text || '文字';
@@ -102,7 +107,10 @@ function switchTab(id) {
     btn.setAttribute('aria-pressed', show);
     $('#' + btn.dataset.tab).hidden = !show;
   }
-  for (const h of $('#handles').children) h.classList.toggle('selected', id === 'widgets' && h.dataset.key === selected);
+  for (const h of $('#handles').children) {
+    h.classList.toggle('selected', id === 'widgets' && h.dataset.key === selected);
+    if (id !== 'widgets') h.classList.remove('groupMember');
+  }
 }
 for (const btn of document.querySelectorAll('[data-tab]')) btn.onclick = () => {
   if (btn.dataset.tab === 'widgets') selectLayer(''); else switchTab('wall');
@@ -123,17 +131,37 @@ function checkDesign(d) {
   function check(k, o) {
     requireValid(o && integer(o.x, 0, W) && integer(o.y, 0, H));
     requireValid((o.on === undefined || typeof o.on === 'boolean') && (o.locked === undefined || typeof o.locked === 'boolean'));
-    if (k !== 'cards') requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || k === 'motion' || color(o.color)));
+    if (k === 'cards' || k === 'group') return;
+    requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || k === 'motion' || color(o.color)));
+    if (o.opacity !== undefined) requireValid(integer(o.opacity,0,100));
+    if (lettering.includes(k) && o.face !== undefined) requireValid(Object.keys(FACES).includes(o.face));
   }
   for (const k of Object.keys(builtins)) { check(k, d[k]); requireValid(typeof d[k].on === 'boolean'); }
-  requireValid(['bold','light','serif'].includes(d.clock.face) && typeof d.clock.twelve === 'boolean');
+  requireValid(d.clock.face !== undefined && typeof d.clock.twelve === 'boolean');
   requireValid(typeof d.date.short === 'boolean' && (d.date.short || d.date.size <= 24));
-  for (const o of d.decor) {
-    if (o?.kind === 'badge') Badge.validate(o);
-    else if (o?.kind === 'motion') Motion.validate(o);
-    else requireValid(o && (o.kind === 'text' ? typeof o.text === 'string' && o.text.length <= 48 : o.kind === 'image' && typeof o.data === 'string' && o.data));
+  function checkPart(o) {
+    requireValid(o && combinable.includes(o.kind));
+    if (o.kind === 'badge') Badge.validate(o);
+    if (o.kind === 'text') requireValid(typeof o.text === 'string' && o.text.length <= 48);
+    if (o.kind === 'shape') requireValid(Object.keys(SHAPES).includes(o.shape) &&
+      integer(o.height,1,o.shape === 'line' ? 24 : 320) && (o.radius === undefined || integer(o.radius,0,160)));
+    if (o.kind === 'image') {
+      requireValid(typeof o.data === 'string' && o.data && (o.crop === undefined || Object.keys(CROPS).includes(o.crop)));
+      for (const prop of ['zoom','panX','panY']) if (o[prop] !== undefined) {
+        requireValid(prop === 'zoom' ? integer(o.zoom,100,300) : integer(o[prop],0,100));
+      }
+    }
     check(o.kind, o);
   }
+  for (const o of d.decor) {
+    if (o?.kind === 'group') {
+      check('group',o);
+      requireValid(Array.isArray(o.parts) && integer(o.parts.length,2,MAX_DECOR));
+      for (const part of o.parts) { checkPart(part); requireValid(part.on !== false && !part.locked); }
+    } else if (o?.kind === 'motion') { Motion.validate(o); check('motion',o); }
+    else checkPart(o);
+  }
+  requireValid(decorCount(d.decor) <= MAX_DECOR);
 }
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -161,7 +189,7 @@ async function restore(raw) {
 }
 function imageSources(item) {
   if (item.kind === 'motion') return item.frames;
-  return item.kind === 'text' ? [] : [item.data];
+  return members(item).filter(o => o.kind === 'image' || o.kind === 'badge').map(o => o.data);
 }
 function checkWallSize(frames, loaded) {
   if (!frames.length) return;
@@ -479,7 +507,7 @@ $('#picture').onchange = async e => {
     } else if (target === 'icon') {
       images.set(data, reduced); layer(selected).data = data; changed(); showProperties();
     } else {
-      if (state.design.decor.length >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
+      if (decorCount(state.design.decor) >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
       images.set(data, reduced); addDecor({ kind: 'image', data, size: 108 });
     }
     pruneImages();
@@ -511,7 +539,7 @@ function renderLayers() {
   $('#addMotion').hidden = motion !== -1;
   function row(key, orderable = false) {
     const item = layer(key), name = esc(layerName(key));
-    const symbol = builtins[key] ? builtins[key][1] : { text: 'type', image: 'photo', badge: 'layersIcon', motion: 'motionIcon' }[item.kind];
+    const symbol = builtins[key] ? builtins[key][1] : { text:'type', image:'photo', shape:'shapeIcon', group:'layersIcon', badge:'layersIcon', motion:'motionIcon' }[item.kind];
     return `<div class="layer">
       <button data-layer="${key}" class="${orderable ? 'orderableLabel' : ''}" title="编辑${name}">${icon(symbol)}<span>${name}</span></button>
       ${orderable ? `<button data-shift="up" title="上移一层" aria-label="上移${name}">${icon('raiseIcon')}</button>
@@ -523,20 +551,70 @@ function renderLayers() {
   // 实时读数、动图、静态装饰分层绘制。只给真正能互换层级的装饰提供上下移。
   const art = decor.map((_, i) => i).filter(i => i !== motion).reverse();
   list.innerHTML = Object.keys(builtins).map(key => row(key)).join('') + (decor.length ? `
-    <div class="line layerHeading"><h3>自制组件</h3><small>${decor.length} / ${MAX_DECOR}</small></div>
+    <div class="line layerHeading"><h3>自制组件</h3><small>${decorCount(decor)} / ${MAX_DECOR}</small></div>
     ${art.length > 1 ? '<p class="muted layerHelp">用箭头调整前后，实时读数始终在最前。</p>' : ''}
     ${motion === -1 ? '' : row('custom' + motion)}
     <div id="artLayers">${art.map(i => row('custom' + i, art.length > 1)).join('')}</div>` : '');
   for (const btn of list.querySelectorAll('[data-layer]')) {
     const key = btn.dataset.layer, item = layer(key);
     syncRow(btn.parentElement, key);
-    if (!builtins[key] && item.kind === 'image') {
-      const img = images.get(item.data), scale = 60 / Math.max(img.width,img.height);
-      const thumb = canvas(img.width*scale, img.height*scale);
-      ctxOf(thumb).drawImage(img,0,0,thumb.width,thumb.height); thumb.setAttribute('aria-hidden', 'true');
+    if (!builtins[key] && ['image','shape','group'].includes(item.kind)) {
+      const thumb = artThumb(item); thumb.setAttribute('aria-hidden', 'true');
       btn.querySelector('svg').replaceWith(thumb);
     }
   }
+  renderGroupChoices();
+}
+function artThumb(item) {
+  const art = measureArt(item), scale = 80 / Math.max(art.width,art.height);
+  const thumb = canvas(art.width*scale,art.height*scale), ctx = ctxOf(thumb);
+  ctx.scale(scale,scale); paintArt(ctx,art,-art.left,-art.top);
+  return thumb;
+}
+function renderGroupChoices() {
+  const choices = state.design.decor.map((item,i) => ({item,i})).filter(({item}) => combinable.includes(item.kind));
+  $('#groupTools').hidden = choices.length < 2;
+  $('#groupMembers').innerHTML = choices.reverse().map(({item,i}) => {
+    const reason = item.on === false ? '已隐藏' : item.locked ? '已锁定' : '';
+    return `<label class="choice ${reason ? 'unavailable' : ''}" for="member${i}">
+      <input type="checkbox" id="member${i}" value="${i}" ${reason ? 'disabled' : ''}>
+      <span>${reason ? reason+' · ' : ''}${esc(layerName('custom'+i))}</span></label>`;
+  }).join('');
+  showGroupSelection();
+}
+function showGroupSelection() {
+  const checked = [...document.querySelectorAll('#groupMembers :checked')].map(el => 'custom'+el.value);
+  $('#makeGroup').disabled = checked.length < 2;
+  for (const h of $('#handles').children) {
+    h.classList.toggle('groupMember', $('#groupTools').open && !$('#widgets').hidden && checked.includes(h.dataset.key));
+  }
+}
+$('#groupMembers').onchange = showGroupSelection;
+$('#groupTools').ontoggle = showGroupSelection;
+$('#makeGroup').onclick = () => {
+  const indices = [...document.querySelectorAll('#groupMembers :checked')].map(input => +input.value).reverse();
+  const decor = state.design.decor, parts = indices.map(i => decor[i]);
+  if (parts.length < 2 || parts.some(o => !combinable.includes(o.kind) || o.locked || o.on === false)) return;
+  const group = {kind:'group',parts};
+  const art = measureArt(group);
+  group.x = art.left + Math.ceil(art.width/2); group.y = art.top;
+  // 在最上方所选项的位置插入；未选项及组内成员各自保持原来的先后顺序。
+  const top = indices[indices.length-1];
+  decor[top] = group;
+  for (let j = indices.length-2; j >= 0; j--) decor.splice(indices[j],1);
+  $('#groupTools').open = false;
+  changed(); selectLayer('custom' + decor.indexOf(group));
+};
+function ungroup() {
+  const group = layer(selected), box = boxes[selected];
+  if (group.kind !== 'group' || !box || group.locked) return;
+  const art = measureArt(group);
+  for (const {part,left,top,canvas} of art.layers) {
+    part.x = box.x + left - art.left + Math.ceil(canvas.width/2);
+    part.y = box.y + top - art.top;
+  }
+  state.design.decor.splice(Number(selected.slice(6)),1,...group.parts);
+  changed(); selectLayer(''); tell('已拆开，可以分别编辑');
 }
 function shiftLayer(btn) {
   const row = btn.closest('.layer'), list = row.parentElement, up = btn.dataset.shift === 'up';
@@ -547,7 +625,7 @@ function shiftLayer(btn) {
   [decor[i], decor[j]] = [decor[j], decor[i]];
   const before = up ? other : other.nextElementSibling;
   if (list.moveBefore) list.moveBefore(row, before); else list.insertBefore(row, before);
-  syncRow(row, target); syncRow(other, key);
+  syncRow(row, target); syncRow(other, key); renderGroupChoices();
   changed(); btn.focus({preventScroll:true}); row.scrollIntoView({block:'nearest'});
   $('#moved').textContent = `${layerName(target)}已${up ? '上移' : '下移'}，从前往后第 ${[...list.children].indexOf(row)+1} 层`;
 }
@@ -564,23 +642,24 @@ $('#layers').onclick = e => {
   else if (btn.dataset.shift) shiftLayer(btn);
   else if (btn.dataset.lock) {
     const key = btn.dataset.lock, item = layer(key);
-    item.locked = !item.locked; syncRow(btn.closest('.layer'), key); changed();
+    item.locked = !item.locked; syncRow(btn.closest('.layer'), key); renderGroupChoices(); changed();
   }
 };
 $('#layers').onchange = e => {
   const key = e.target.dataset.toggle;
   layer(key).on = e.target.checked;
-  syncRow(e.target.closest('.layer'), key); changed();
+  syncRow(e.target.closest('.layer'), key); renderGroupChoices(); changed();
   if (key === 'cards' && e.target.checked) selectLayer(key);
 };
 function addDecor(item) {
   const decor = state.design.decor;
-  if (decor.length >= MAX_DECOR) return tell('最多添加 6 个自制组件', true);
+  if (decorCount(decor) + members(item).length > MAX_DECOR) return tell('最多添加 6 个自制组件，组合按成员数计算', true);
   decor.push({ x: 168, y: 194 + 32 * decor.length, ...item });
   changed(); selectLayer('custom' + (decor.length - 1));
   if (item.kind === 'text') $('#caption').select();
 }
 $('#addBadge').onclick = () => addDecor(Badge.create());
+$('#addShape').onclick = () => addDecor({kind:'shape',shape:'round',size:210,height:74,color:'#142445',opacity:75,y:190});
 $('#back').onclick = () => selectLayer('');
 $('#addText').onclick = () => addDecor({ kind: 'text', text: '我的文字', color: '#ffffff', size: 28 });
 function effectThumb(preset) {
@@ -709,7 +788,7 @@ async function useStill(item, img) {
     const src = tile.toDataURL('image/png'), reduced = await loadImage(src);
     if (layer(selected) !== item) return;
     const motion = { ...Motion.create(), x:item.x, y:item.y, on:item.on, locked:item.locked, size:Math.min(item.size,Motion.maxSide),
-      preset:'', frames:[src], pose:'breathe' };
+      preset:'', frames:[src], pose:'breathe', opacity:item.opacity };
     if (item.kind === 'motion') { motion.period = item.period; motion.loop = item.loop; }
     Motion.validate(motion); images.set(src,reduced); replaceMotion(motion);
     $('#pose')?.focus({preventScroll:true});
@@ -719,7 +798,7 @@ async function splitPose(item) {
   try {
     // 直接取手环大小的透明图层，拆帧不会丢掉小图的亚像素动作，也不带背景或时间。
     if (playing?.item !== item) throw new Error('请先恢复表盘预览');
-    const frames = Array.from({length:playing.data.count}, (_,i) => playing.frame(i).toDataURL('image/png'));
+    const frames = Array.from({length:playing.data.count}, (_,i) => playing.frame(i,true).toDataURL('image/png'));
     const motion = {...item, frames, preset:'', pose:'natural', flip:false};
     Motion.validate(motion);
     const loaded = await decodeImages(frames);
@@ -754,34 +833,55 @@ $('#motionFile').onchange = async e => {
 };
 const alignments = { minX:'靠左', centerX:'水平居中', maxX:'靠右', minY:'靠上', centerY:'垂直居中', maxY:'靠下' };
 function centerY(b) { return Math.round((H - b.height) / 2); }
+function options(choices, value) {
+  return Object.entries(choices).map(([key,text]) => `<option value="${key}" ${value === key ? 'selected' : ''}>${text}</option>`).join('');
+}
+const componentNames = {text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸', shape:'基础图形', group:'组合组件'};
+const percentProps = ['opacity','zoom','panX','panY'];
+const radiusLimit = o => Math.floor(Math.min(o.size,o.height)/2);
 function showProperties() {
   const pane = $('#properties'), b = boxes[selected];
   $('#inspector').hidden = !selected; $('#catalog').hidden = !!selected;
-  $('#semester').hidden = !['week', 'cards'].includes(selected) && layer(selected)?.source !== 'week';
+  $('#semester').hidden = !['week', 'cards'].includes(selected) && !(selected.startsWith('custom') && usesWeek(layer(selected)));
   $('#classes').hidden = selected !== 'cards';
   if (!selected) { pane.replaceChildren(); return; }
   const o = layer(selected), kind = builtins[selected] ? selected : o.kind;
-  const title = builtins[selected] ? layerName(selected) : { text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸' }[kind];
-  const range = (label, key, low, high) => `<label class="range">${label}<input type="range" data-prop="${key}" min="${low}" max="${high}" value="${o[key]}"><output>${o[key]}</output></label>`;
+  const title = builtins[selected] ? layerName(selected) : componentNames[kind];
+  const range = (label, key, low, high) => {
+    const value = Math.min(high, o[key] ?? styleDefaults[key]);
+    return `<label class="range" for="edit-${key}">${label}<input id="edit-${key}" type="range" data-prop="${key}" min="${low}" max="${high}" value="${value}"><output>${value}${percentProps.includes(key) ? '%' : ''}</output></label>`;
+  };
   const max = kind === 'date' && !o.short ? 24 : sizes[kind]?.[1];
-  const full = state.design.decor.length >= MAX_DECOR;
+  const full = !builtins[selected] && decorCount(state.design.decor) + members(o).length > MAX_DECOR;
+  const faceField = `<label class="field" for="fontFace">字体<select id="fontFace" data-prop="face">${options(kind === 'clock' ? FACES : {'':'默认', ...FACES},o.face)}</select></label>`;
+  const sizeName = {motion:'动图大小',image:'图片大小',badge:'组件宽度',shape:'宽度'}[kind] || '字号';
   pane.innerHTML = `<div class="line layerTitle"><h3>${title}</h3>
-      ${!builtins[selected] && kind !== 'motion' ? `<button class="plain" id="copyDecor" ${full ? 'disabled title="最多添加 6 个自制组件"' : ''}>${icon('copyIcon')}复制</button>` : ''}
+      ${!builtins[selected] && kind !== 'motion' ? `<button class="plain" id="copyDecor" ${full ? 'disabled title="最多添加 6 个自制组件，组合按成员数计算"' : ''}>${icon('copyIcon')}复制</button>` : ''}
       ${builtins[selected] ? '' : '<button class="plain danger" id="delDecor">移除组件</button>'}</div>
     <div class="layerChoices"><label class="choice"><input type="checkbox" data-prop="on" ${o.on !== false ? 'checked' : ''}>显示在表盘上</label>
       <label class="choice"><input type="checkbox" data-prop="locked" ${o.locked ? 'checked' : ''}>锁定位置</label></div>
-    ${full && !builtins[selected] && kind !== 'motion' ? '<p class="muted">已用满 6 个自制组件，移除一个后可继续复制。</p>' : ''}
+    ${full && kind !== 'motion' ? '<p class="muted">复制后会超过 6 项，组合按成员数计算。</p>' : ''}
     ${kind === 'clock' ? `<p class="muted">手环按北京时间显示，表盘唤醒时和每分钟刷新。</p>
-      <div class="pair"><label class="field">数字样式<select data-prop="face">
-        <option value="bold" ${o.face==='bold'?'selected':''}>粗体</option><option value="light" ${o.face==='light'?'selected':''}>常规</option><option value="serif" ${o.face==='serif'?'selected':''}>衬线</option>
-      </select></label><label class="field">时间格式<select data-prop="twelve"><option value="24">24 小时制</option><option value="12" ${o.twelve?'selected':''}>12 小时制</option></select></label></div>` : ''}
+      <div class="pair">${faceField}<label class="field">时间格式<select data-prop="twelve"><option value="24">24 小时制</option><option value="12" ${o.twelve?'selected':''}>12 小时制</option></select></label></div>` : ''}
     ${kind === 'badge' ? Badge.fields(o) : ''}
     ${kind === 'motion' ? (o.on === false ? '<p class="muted">勾选「显示在表盘上」后可预览和编辑动图。</p>' : motionFields(o)) : ''}
-    ${kind === 'image' ? '<button id="animateImage">把图片变成动图</button>' : ''}
+    ${kind === 'image' ? `<fieldset class="cropTools"><legend class="sr">图片裁剪</legend>
+      <div class="line"><label for="imageCrop">裁剪</label><select id="imageCrop" data-prop="crop">${options(CROPS,o.crop)}</select><button class="plain" id="resetCrop">还原</button></div>
+      ${range('放大取景','zoom',100,300)}${range('左右取景','panX',0,100)}${range('上下取景','panY',0,100)}</fieldset>` : ''}
+    ${kind === 'group' ? `<p class="muted groupSummary">${o.parts.map(p => esc(p.kind === 'shape' ? SHAPES[p.shape] : p.text || componentNames[p.kind])).join(' · ')}</p>
+      <button id="ungroup" ${!b || o.locked ? 'disabled' : ''}>拆开组合</button>
+      <p class="muted">${o.locked || o.on === false ? '先显示并解锁组合。' : ''}拆开后可分别编辑，位置不变。</p>` : ''}
+    ${kind === 'shape' ? `<fieldset><legend class="sr">选择图形</legend><div class="shapePicker">${Object.entries(SHAPES).map(([id,name]) =>
+      `<label for="shape-${id}" class="${id === o.shape ? 'picked' : ''}"><input type="radio" name="shape" data-prop="shape" id="shape-${id}" value="${id}" ${id === o.shape ? 'checked' : ''}><i class="${id === 'line' ? 'stroke' : id}" aria-hidden="true"></i>${name}</label>`).join('')}</div></fieldset>` : ''}
     ${kind === 'text' ? `<label class="field">文字内容<input id="caption" data-prop="text" maxlength="48" value="${esc(o.text)}"></label>` : ''}
     ${kind === 'date' ? `<label class="choice"><input type="checkbox" data-prop="short" ${o.short ? '' : 'checked'}>显示年份和时段</label>` : ''}
-    ${sizes[kind] ? range(kind === 'motion' ? '动图大小' : kind === 'image' ? '图片大小' : kind === 'badge' ? '组件宽度' : '字号', 'size', sizes[kind][0], max) : ''}
-    ${['clock','date','week','text','badge'].includes(kind) ? `<label class="choice"><input type="color" data-prop="color" value="${o.color}">文字颜色</label>` : ''}
+    ${kind !== 'clock' && lettering.includes(kind) ? faceField : ''}
+    ${sizes[kind] ? range(sizeName,'size',sizes[kind][0],max) : ''}
+    ${kind === 'shape' ? range(o.shape === 'line' ? '粗细' : '高度','height',1,o.shape === 'line' ? 24 : 320) : ''}
+    ${kind === 'shape' && o.shape === 'round' ? range('圆角','radius',0,radiusLimit(o)) : ''}
+    ${lettering.includes(kind) || kind === 'shape' ? `<label class="choice colorChoice"><input type="color" data-prop="color" value="${o.color}">${kind === 'shape' ? '填充颜色' : '文字颜色'}</label>` : ''}
+    ${sizes[kind] ? range('不透明度','opacity',0,100) : ''}
+    ${kind === 'image' ? '<button id="animateImage">把图片变成动图</button>' : ''}
     ${b ? `<fieldset ${o.locked ? 'disabled' : ''}><legend class="sr">组件位置</legend>
       ${range('左右位置','x',b.minX,b.maxX)}${range('上下位置','y',b.minY,b.maxY)}
       <div class="alignTools">${Object.entries(alignments).map(([id,label]) =>
@@ -791,6 +891,13 @@ function showProperties() {
     for (const btn of pane.querySelectorAll('[data-effect]')) btn.prepend(effectThumb(btn.dataset.effect));
     if ($('#frameEdit')) showFrames(false,o);
   }
+  if (kind === 'image') syncCrop(o);
+}
+function syncCrop(item) {
+  const img = images.get(item.data), aspect = cropAspect(item,img);
+  const zoomed = item.zoom > 100;
+  $('#edit-panX').disabled = !zoomed && img.width/img.height <= aspect;
+  $('#edit-panY').disabled = !zoomed && img.width/img.height >= aspect;
 }
 function syncPosition() {
   const b = boxes[selected];
@@ -798,16 +905,24 @@ function syncPosition() {
     const prop = el.dataset.prop;
     if (b && prop === 'x') { el.min = b.minX; el.max = b.maxX; }
     if (b && prop === 'y') { el.min = b.minY; el.max = b.maxY; }
-    el.value = layer(selected)[prop]; el.nextElementSibling.textContent = el.value;
+    if (prop === 'radius') el.max = radiusLimit(layer(selected));
+    el.value = layer(selected)[prop] ?? styleDefaults[prop]; el.nextElementSibling.textContent = el.value + (percentProps.includes(prop) ? '%' : '');
   }
+  if ($('#imageCrop')) syncCrop(layer(selected));
 }
 $('#properties').oninput = e => {
   const el = e.target, prop = el.dataset.prop, o = layer(selected);
+  if (prop === 'shape' && o.kind === 'shape') {
+    if (el.value === 'line') o.height = 4;
+    else if (o.shape === 'line') o.height = 74;
+    o.shape = el.value; changed(); showProperties(); $('#shape-'+o.shape).focus({preventScroll:true}); return;
+  }
   if (prop === 'pose' || prop === 'flip') {
     replaceMotion({...o, [prop]:prop === 'flip' ? el.checked : el.value});
     $(`[data-prop="${prop}"]`).focus({preventScroll:true}); return;
   }
   if (prop === 'on' || prop === 'locked') { o[prop] = el.checked; renderLayers(); }
+  else if (prop === 'face' && !el.value) delete o.face;
   else if (prop === 'loop') o.loop = el.value === 'loop';
   else if (prop === 'period') o.period = +el.value;
   else if (prop === 'twelve') o.twelve = el.value === '12';
@@ -844,7 +959,15 @@ $('#properties').onclick = e => {
     $(`[data-effect="${preset}"]`).focus({preventScroll:true});
   } else if (e.target.closest('#loadMotion')) $('#motionFile').click();
   else if (e.target.closest('#loadPerson')) pickPicture('person');
-  else if (e.target.id === 'animateImage') useStill(layer(selected), images.get(layer(selected).data));
+  else if (e.target.id === 'animateImage') {
+    const item = layer(selected);
+    useStill(item, isCropped(item) ? cropImage({...item,size:Motion.maxSide}) : images.get(item.data));
+  }
+  else if (e.target.id === 'resetCrop') {
+    const item = layer(selected);
+    for (const key of ['crop','zoom','panX','panY']) delete item[key];
+    changed(); showProperties(); $('#resetCrop').focus({preventScroll:true});
+  } else if (e.target.id === 'ungroup') ungroup();
   else if (e.target.id === 'splitPose') splitPose(layer(selected));
   else if (e.target.id === 'badgeImage') pickPicture('icon');
   else if (e.target.id === 'clearBadgeImage') {
@@ -995,49 +1118,105 @@ function saveJSON(obj, name) {
   const bytes = new TextEncoder().encode(JSON.stringify(obj, null, 2));
   tell(download(bytes, name, 'application/json'));
 }
-// 单个组件只带它实际使用的样式与图标，不携带当前课程、开学日期或照片背景。
-function component(key, item) {
+const isCropped = item => (item.crop && item.crop !== 'original') || item.zoom > 100;
+// 从白名单构造独立快照。复制和本机收藏可重新取景；对外分享只提供裁剪后的像素。
+function component(key, item, share = false) {
+  if (key === 'group') {
+    if (!Array.isArray(item.parts) || item.parts.length < 2 || item.parts.length > MAX_DECOR ||
+        item.parts.some(p => !combinable.includes(p?.kind) || p.on === false || p.locked)) throw new Error('组合只能包含 2–6 个可见且未锁定的文字、图片、图形或数据组件');
+    return { x:item.x, y:item.y, parts:item.parts.map(p => ({kind:p.kind,...component(p.kind,p,share)})) };
+  }
   const keys = builtins[key] ? Object.keys(defaults()[key]) : {
-    text: ['x','y','size','text','color'], image: ['x','y','size','data'],
+    text: ['x','y','size','text','color'], image: ['x','y','size','data','crop','zoom','panX','panY'],
+    shape: ['x','y','size','height','radius','color','shape'],
     badge: ['x','y', ...Object.keys(Badge.create())],
     motion: ['x','y', ...Object.keys(Motion.create())],
   }[key];
+  if (lettering.includes(key) && key !== 'clock') keys.push('face');
+  if (key !== 'cards') keys.push('opacity');
   const copy = {};
-  for (const field of keys) copy[field] = item[field];
+  for (const field of keys) if (item[field] !== undefined) copy[field] = item[field];
+  if (key === 'image' && share && isCropped(item)) {
+    copy.data = cropImage(item).toDataURL('image/png');
+    for (const field of ['crop','zoom','panX','panY']) delete copy[field];
+  }
   return copy;
 }
-$('#exportPart').onclick = () => {
+function selectedPart(share = false) {
   const item = layer(selected), kind = builtins[selected] ? selected : item.kind;
-  try { saveJSON({ kind, component: component(kind, item) }, '表盘组件.json'); }
+  return { kind, component:component(kind,item,share) };
+}
+$('#exportPart').onclick = () => {
+  try { saveJSON(selectedPart(true), '表盘组件.json'); }
   catch (err) { tell(err.message, true); }
 };
+async function insertPart({kind, component:raw}) {
+  if (![...Object.keys(builtins),...combinable,'motion','group'].includes(kind) || !raw) throw new Error('请选择表盘组件 JSON');
+  const item = component(kind,raw), design = defaults();
+  if (builtins[kind]) {
+    design[kind] = item; checkDesign(design);
+    const current = state.design[kind];
+    if (current.locked) Object.assign(item, { x:current.x, y:current.y, locked:true });
+    state.design[kind] = { ...item, on:true }; changed(); selectLayer(kind);
+  } else {
+    item.kind = kind; design.decor = [item]; checkDesign(design);
+    const owner = state, loaded = await decodeImages(imageSources(item));
+    if (state !== owner) throw new Error('工程已切换，请重新选择组件');
+    if (decorCount(state.design.decor) + members(item).length > MAX_DECOR) throw new Error('最多添加 6 个自制组件，组合按成员数计算');
+    if (kind === 'motion' && state.design.decor.some(o => o.kind === 'motion')) throw new Error('每张表盘只能添加一个动图贴纸，请先移除原动图');
+    loaded.forEach((img,src) => images.set(src,img));
+    addDecor(item);
+  }
+}
 $('#importPart').onclick = () => $('#partFile').click();
 $('#partFile').onchange = async e => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
   try {
-    if (file.size > 2*1024*1024) throw new Error('组件文件不能大于 2 MB');
-    const { kind, component: raw } = JSON.parse(await file.text());
-    if (![...Object.keys(builtins),'text','image','badge','motion'].includes(kind) || !raw) throw new Error('请选择表盘组件 JSON');
-    const item = component(kind, raw), design = defaults();
-    if (builtins[kind]) {
-      design[kind] = item; checkDesign(design);
-      const current = state.design[kind];
-      if (current.locked) Object.assign(item, { x:current.x, y:current.y, locked:true });
-      state.design[kind] = { ...item, on:true }; changed(); selectLayer(kind);
-    } else {
-      item.kind = kind; design.decor = [item]; checkDesign(design);
-      const owner = state;
-      const loaded = await decodeImages(imageSources(item));
-      if (state !== owner) return;
-      if (state.design.decor.length >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
-      if (kind === 'motion' && state.design.decor.some(o => o.kind === 'motion')) throw new Error('每张表盘只能添加一个动图贴纸，请先移除原动图');
-      loaded.forEach((img, src) => images.set(src, img));
-      addDecor(item);
-    }
+    if (file.size > 8*1024*1024) throw new Error('组合文件不能大于 8 MB');
+    const part = JSON.parse(await file.text());
+    if (part?.kind !== 'group' && file.size > 2*1024*1024) throw new Error('组件文件不能大于 2 MB');
+    await insertPart(part);
     tell('已导入组件');
   } catch (err) { tell('导入失败：' + err.message, true); }
 };
+
+// 背景收藏只包含当前背景所需字段，不附加已切走的照片、动态背景或课程。
+function backgroundPart(bg) {
+  const {id,dim,photo,top,bottom,zoom,panX,panY} = bg;
+  if (id === 'motion') return {id,dim,wall:wallFields(bg.wall)};
+  if (id === 'photo') return {id,dim,photo,zoom,panX,panY};
+  if (id === 'gradient') return {id,dim,top,bottom};
+  return {id,dim};
+}
+function collectAsset(isBackground) {
+  if (isBackground) {
+    const bg = state.design.bg, thumb = canvas(56,80);
+    ctxOf(thumb).drawImage(background(bg,images),0,0,56,80);
+    return {name:$('#bgName').textContent,kindLabel:'背景',thumb:thumb.toDataURL(),payload:{kind:'background',bg:backgroundPart(bg)}};
+  }
+  const item = layer(selected), payload = selectedPart(), kind = payload.kind;
+  let thumb = '';
+  if (kind === 'motion') {
+    const c = canvas(80,80); Motion.paint(ctxOf(c),item,Motion.sequence(item),0); thumb = c.toDataURL();
+  } else if (!builtins[kind]) thumb = artThumb(item).toDataURL();
+  const name = kind === 'group' ? item.parts.find(p => ['text','badge'].includes(p.kind) && p.text)?.text : '';
+  const kindLabel = kind === 'group' ? `组合 · ${item.parts.length} 项` : componentNames[kind] || '内置样式';
+  return {name:name || layerName(selected),kindLabel,thumb,payload};
+}
+async function applyAsset(payload) {
+  if (payload.kind === 'background') {
+    const current = state.design.bg, bg = backgroundPart(payload.bg), design = defaults();
+    Object.assign(design.bg,bg); checkDesign(design);
+    const loaded = await decodeImages([bg.photo,...(bg.wall?.frames || [])]);
+    if (bg.wall) checkWallSize(bg.wall.frames,loaded);
+    if (state.design.bg !== current) throw new Error('工程已切换，请重新选择背景');
+    loaded.forEach((img,src) => images.set(src,img));
+    Object.assign(current,bg); pruneImages(); showBackground(); changed(); switchTab('wall');
+  } else await insertPart(payload);
+  $('#library').open = false;
+  $('.panel').scrollIntoView({block:'start'});
+}
 $('#exportCfg').onclick = () => {
   try { Timetable.validate(state); saveJSON(state, '表盘工程.json'); }
   catch (err) { tell(err.message, true); }

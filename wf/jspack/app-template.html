@@ -117,6 +117,28 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 .frameTools{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:10px}.frameTools button{min-height:36px;font-size:.84rem;padding:0}.frameTools button[aria-disabled=true]{cursor:default;opacity:.45}.frameTools .danger{color:var(--red)}
 #splitPose{color:var(--blue);font-size:.84rem;min-height:34px;padding:0}.frameEdit .line{margin:10px 0 0;font-size:.8rem;color:var(--muted)}.frameEdit .frameNumber{color:var(--blue);font-variant-numeric:tabular-nums}
 @media(max-width:480px){.wallTabs button{padding-inline:9px;font-size:.82rem}.wallTabs{gap:0}#bgName,#wallMotionActions button,#uploadWall{font-size:.77rem}#motionUploads button{font-size:.78rem;gap:3px}.poseLine{gap:8px}.poseLine label{font-size:.82rem}.frameTools{gap:4px}}
+.shapePicker{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:10px 0 16px}
+.shapePicker label{display:grid;justify-items:center;align-content:center;gap:6px;min-height:68px;font-size:.83rem;cursor:pointer;border:1px solid var(--line);border-radius:10px;position:relative}
+.shapePicker label:focus-within{outline:2px solid var(--blue);outline-offset:2px}.shapePicker input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.shapePicker .picked{background:var(--tint);color:var(--blue);border-color:var(--blue);font-weight:600}.shapePicker .picked:after{content:'✓';position:absolute;top:2px;right:5px;font-size:.76rem}
+.shapePicker i{width:25px;height:18px;background:currentColor}.shapePicker .round{border-radius:6px}.shapePicker .ellipse{border-radius:50%}.shapePicker .stroke{height:3px;margin-block:7.5px}
+.quickAdd{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.quickAdd button{padding:0 3px}.editHeader{gap:18px;flex-wrap:wrap}.editHeader button,#collectBg{min-height:44px;padding:0;color:var(--blue);font-size:.87rem}
+#collectPart{margin-left:auto}#collectBg{width:100%;margin-top:8px;background:var(--soft);border:0}
+.cropTools{padding:8px 12px;background:var(--soft);border-radius:12px}#properties .cropTools .line{margin:0 0 3px}.cropTools button{padding:0;min-height:44px;min-width:44px;color:var(--blue);font-size:.83rem}
+#properties .colorChoice{margin:8px 0}.cropTools .range{font-size:.83rem}.cropTools select{width:auto;max-width:148px}
+#properties .groupSummary{margin:12px 0;overflow-wrap:anywhere}#ungroup,#makeGroup{width:100%;min-height:46px;color:var(--blue)}
+#groupTools,#library{border-top:1px solid var(--line);margin-top:14px}#groupTools summary,#library summary{color:var(--blue);font-size:.92rem;min-height:48px}
+#library{margin:0 5%;padding:3px 0 6px}#library[open]{padding-bottom:18px}#assetCount{margin-left:6px;color:var(--muted);font-variant-numeric:tabular-nums}#assetStatus{color:var(--muted);font-size:.84rem}
+.assetRow{display:flex;align-items:center;gap:5px;border-radius:10px;background:var(--soft);margin-top:8px;padding:3px 6px}
+.assetRow button{min-height:46px;min-width:44px;padding:0 5px;font-size:.82rem;border:0;background:transparent}.assetRow button:hover{background:#e6edfa}
+.assetRow .assetUse{flex:1;justify-content:start;min-width:0;text-align:left}.assetInfo{display:grid;min-width:0}.assetInfo strong{white-space:normal;overflow-wrap:anywhere;font-weight:550}.assetKind{font-size:.76rem}.assetThumb{width:42px;height:42px;flex:none;object-fit:contain;border-radius:6px;background:#314063}
+#groupMembers{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:4px 10px;margin:8px 0}#groupMembers label{min-width:0;cursor:pointer;min-height:46px}#groupMembers span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}#groupMembers .unavailable{color:var(--muted);cursor:default}
+.handle.groupMember{outline:2px dashed white;box-shadow:0 0 0 3px #275be3a6}
+@supports not (accent-color:auto){#groupMembers input{position:absolute;clip-path:inset(50%);width:1px;height:1px}#groupMembers span::before{content:'□';margin-right:6px;color:var(--blue)}#groupMembers :checked+span::before{content:'☑'}#groupMembers :focus-visible+span{outline:2px solid var(--blue)}}
+#groupTools p.muted,#library p.muted{margin:0 0 8px;text-wrap:pretty}#makeGroup:disabled,#ungroup:disabled{cursor:default}
+@media(any-pointer:coarse){#properties input[type=range]{min-height:44px}}
+@media(max-width:500px){.quickAdd button,.editHeader button{font-size:.82rem;gap:4px}.shapePicker{gap:5px}.shapePicker label{font-size:.77rem}.editHeader{gap:10px}}
+@media(max-width:355px){.quickAdd button svg{display:none}.editHeader button{font-size:.77rem}.quickAdd{gap:5px}.cropTools{padding-inline:8px}}
 </style>
 </head>
 <body>
@@ -127,6 +149,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
 <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
 <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-4 3 3 5-6 5 6"/></symbol>
+<symbol id="shapeIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="12" height="12" rx="2"/><circle cx="15" cy="15" r="6"/></symbol>
 <symbol id="layersIcon" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
 <symbol id="lockIcon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
 <symbol id="unlockIcon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
@@ -223,24 +246,31 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         <div class="line" id="wallActions"><button class="plain" id="toggleTemplates" aria-expanded="false" aria-controls="templates">一键套用模板</button>
         <button class="plain" id="exportBg"><svg aria-hidden="true"><use href="#download"/></svg>保存背景图</button></div>
         <div id="templates" hidden><p class="muted">更换背景和内置组件布局，保留锁定的组件、自制组件和课表数据。</p><div class="grid" id="templateList"></div></div>
+        <button id="collectBg">收藏当前背景</button>
       </section>
       <section id="widgets" class="pane" hidden>
         <div id="catalog">
         <div class="line"><h2>表盘组件</h2><span class="muted">点名称编辑，点锁固定位置</span></div>
         <div id="layers"></div>
-        <div class="pair">
+        <details id="groupTools" hidden><summary>组合多个组件</summary>
+          <p class="muted">勾选至少两项，预览会标出选中位置。组合放在所选项的最上层。</p>
+          <fieldset><legend class="sr">选择组合成员</legend><div id="groupMembers"></div></fieldset>
+          <button id="makeGroup" disabled>组合所选</button>
+        </details>
+        <div class="pair quickAdd">
           <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
           <button id="addImage"><svg aria-hidden="true"><use href="#photo"/></svg>添加图片</button>
+          <button id="addShape"><svg aria-hidden="true"><use href="#shapeIcon"/></svg>添加图形</button>
         </div>
         <button id="addMotion"><span><strong>添加动图</strong><small>人物动作、GIF 或多图</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
         <div class="pair tools">
           <button id="addBadge"><svg aria-hidden="true"><use href="#layersIcon"/></svg>自制数据组件</button>
           <button id="importPart"><svg aria-hidden="true"><use href="#open"/></svg>导入组件</button>
         </div>
-        <p class="muted">把图标、标题和实时数据组合成一张卡片。单独添加的文字和图片会放在动态数据下方。</p>
+        <p class="muted">数据组件能把标题、图标和实时读数组成卡片。文字、图片和图形都在读数下方。</p>
         </div>
         <div id="inspector" hidden>
-        <div class="line"><button class="plain" id="back">‹ 全部组件</button><button class="plain" id="exportPart">保存组件</button></div>
+        <div class="line editHeader"><button class="plain" id="back">‹ 全部组件</button><button class="plain" id="collectPart">收藏组件</button><button class="plain" id="exportPart">保存组件</button></div>
         <div class="block" id="properties"></div>
         <section id="semester" class="block" hidden>
         <label class="field" for="semesterStart">开学日期（所在周为第 1 周）</label>
@@ -258,6 +288,10 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         </section>
         </div>
       </section>
+      <details id="library"><summary>我的素材库 <small id="assetCount"></small></summary>
+        <p class="muted">点素材即可复用。只存本机，换设备请另存文件。</p>
+        <p id="assetStatus" role="status"></p><div id="assetList"></div>
+      </details>
     </div>
     <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图贴纸为 167200917，动态背景为 167200918，相同 ID 会替换旧表盘。需要以后再改？用「保存工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
   </div>
@@ -277,6 +311,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 /*__MOTION__*/
 /*__DESIGNER__*/
 </script>
-<script>/*__EDITOR__*/</script>
+<script>/*__EDITOR__*/
+/*__LIBRARY__*/</script>
 </body>
 </html>

@@ -399,6 +399,129 @@ for (const preset of ['snowfall','starfall']) {
   ok('超过 4 MiB 停止导出，删减背景帧后可重试', buildFace(sample).length < 4*1024*1024);
 }
 
+console.log('字体与透明度');
+{
+  const design = defaults(true), sample = {...empty,design};
+  design.cards.on = false;
+  delete design.clock.face;
+  const text = {kind:'text',x:168,y:190,text:'Wi8',size:32,color:'#ffffff'};
+  const badge = {...Badge.create(),x:168,y:280,text:'TEST',fill:'#0000ff'};
+  design.decor = [text,badge];
+  // 组件、取样字图、旧版字重、测试透明度。
+  const readings = [[design.clock,'t8',700,20],[design.date,'d8',500,40],
+    [design.week,'u8',500,60],[badge,'b1_8',700,80]];
+  const legacy = Buffer.from(buildFace(sample));
+  for (const item of [design.clock,design.date,design.week,text,badge]) item.opacity = 100;
+  ok('未设透明度与显式 100 导出的封面、底图和字图一致', legacy.equals(Buffer.from(buildFace(sample))));
+
+  // 逐项只改 face，检查实际画布采用的 CSS 字体。系统回退可能让不同字族的像素完全相同。
+  const {decoration,FONT} = vm.runInContext('({decoration,FONT})',sandbox);
+  const probe = createCanvas(1,1).getContext('2d');
+  for (const [item,key,weight] of [...readings,[text,'text',600],[badge,'title',600]]) {
+    const font = () => (key === 'text' ? decoration(text) : key === 'title' ? Badge.art(badge).canvas :
+      compose(sample).glyphs[key]).getContext('2d').font;
+    delete item.face;
+    const px = font().match(/\d+px/)[0];
+    for (const [face,w] of [[undefined,weight],['light',400],['bold',700]]) {
+      item.face = face; probe.font = `${w} ${px} ${FONT}`;
+      assert.equal(font(),probe.font,`${key} ${face ?? '旧字重'}`);
+    }
+    item.face = 'serif'; assert.match(font(),/[, ]serif$/,key);
+    item.face = 'mono'; assert.match(font(),/monospace$/,key);
+  }
+  function peak(c, channel, {x=0,y=0,width=c.width,height=c.height} = {}) {
+    const rgba = c.getContext('2d').getImageData(x,y,width,height).data;
+    let max = 0;
+    for (let i=channel; i<rgba.length; i+=4) max = Math.max(max,rgba[i]);
+    return max;
+  }
+  const full = compose(sample);
+  for (const [item,key,,opacity] of readings) {
+    const alpha = peak(full.glyphs[key],3);
+    item.opacity = 0;
+    assert.equal(peak(compose(sample).glyphs[key],3),0,`${key} 全透明仍有字迹`);
+    item.opacity = opacity;
+    ok(`${key} 单改透明度不复用旧字图`, alpha > 0 && Math.abs(peak(compose(sample).glyphs[key],3) - alpha*opacity/100) <= 1);
+  }
+  text.opacity = 40;
+  const {bg,boxes,glyphs} = compose(sample), pack = unpack(Buffer.from(buildFace(sample)));
+  const ink = peak(full.bg,0,full.boxes.custom0);
+  ok('黑底白字 40%、蓝色组件底板 80%，包内字图与预览用图一致', ink > 0 &&
+    Math.abs(peak(bg,0,boxes.custom0)-ink*.4) <= 1 && pixel(bg.getContext('2d'),168,370) === '0000ccff' &&
+    pack.files.get('lua/bg.png').equals(bg.toBuffer('image/png')) &&
+    readings.every(([,key]) => pack.files.get(`lua/${key}.png`).equals(glyphs[key].toBuffer('image/png'))));
+}
+
+console.log('图片裁剪、基础图形与组合');
+{
+  const design = defaults(), sample = {...empty,design};
+  design.clock.on = design.date.on = false; design.bg.id = 'black';
+  const ctx = createCanvas(336,480).getContext('2d'), blank = compose(sample).bg.toDataURL();
+  async function staticLayers(decor) {
+    design.decor = decor;
+    const {boxes,preview} = compose(sample), pack = unpack(Buffer.from(buildFace(sample)));
+    ctx.drawImage(await loadImage(pack.files.get('lua/bg.png')),0,0);
+    assert.ok(ctx.canvas.toDataURL() === preview.toDataURL(),'静态预览与导出背景不一致');
+    return boxes;
+  }
+  const quad = createCanvas(160,80), brush = quad.getContext('2d');
+  ['#ff0000','#00ff00','#0000ff','#ffffff'].forEach((color,i) => {
+    brush.fillStyle = color; brush.fillRect(i%2*80,Math.floor(i/2)*40,80,40);
+  });
+  images.set('quad',quad);
+  const photo = {kind:'image',data:'quad',size:80,x:168};
+  const boxes = await staticLayers([
+    {...photo,y:20,crop:'original'}, {...photo,y:100,crop:'square',zoom:200,panX:100,panY:0},
+    {...photo,y:190,crop:'circle',zoom:300,panX:0,panY:100},
+    {...photo,y:280,crop:'portrait',opacity:40}, {...photo,y:370,crop:'landscape'},
+  ]);
+  ok('五种裁剪均以 size 为长边，竖版保留透明度', [[80,40],[80,80],[80,80],[60,80],[80,60]].every(([w,h],i) =>
+    boxes['custom'+i].width === w && boxes['custom'+i].height === h) && pixel(ctx,185,340) === '666666ff');
+  ok('方形取右上绿区，圆形取左下蓝区且切掉四角', pixel(ctx,132,175) === '00ff00ff' &&
+    pixel(ctx,188,210) === '0000ffff' && pixel(ctx,132,194) === '000000ff');
+
+  const rect = {kind:'shape',shape:'rect',size:100,height:60,x:168,y:20,color:'#ff0000'};
+  await staticLayers([rect,{...rect,shape:'round',y:120},{...rect,shape:'ellipse',y:220},
+    {...rect,shape:'line',y:320,height:4,opacity:60}]);
+  ok('矩形、圆角、椭圆的角和边不同，线条按高度和透明度绘制', pixel(ctx,119,21) === 'ff0000ff' &&
+    pixel(ctx,119,121) === '000000ff' && pixel(ctx,142,122) === 'ff0000ff' && pixel(ctx,142,222) === '000000ff' &&
+    pixel(ctx,168,250) === 'ff0000ff' && pixel(ctx,118,323) === '990000ff' && pixel(ctx,168,324) === '000000ff');
+
+  // 原包围框 [30,270) × [60,200)，用独立图层作组合前的对照。
+  const parts = [{...rect,x:80,y:60,color:'#00ff00'}, {kind:'image',data:'stamp',size:32,x:80,y:74},
+    {kind:'text',text:'X',size:24,x:70,y:132,color:'#ffffff'},
+    {...Badge.create(),source:'week',size:160,x:190,y:120,text:'W',fill:'#0000ff',face:'mono',opacity:60}];
+  await staticLayers(parts.map(part => ({...part,opacity:0})));
+  ok('透明度为 0 的图形、图片、文字和数据组件不留像素', ctx.canvas.toDataURL() === blank);
+  design.decor = parts;
+  const flat = Buffer.from(buildFace(sample)), before = compose(sample);
+  const group = {kind:'group',x:150,y:60,parts};
+  design.decor = [group];
+  ok('原地组合不改变图层顺序、封面和手环资源', flat.equals(Buffer.from(buildFace(sample))));
+  group.x += 30; group.y += 180;
+  const moved = compose(sample), box = moved.boxes.custom0, pack = unpack(Buffer.from(buildFace(sample)));
+  checkGlyphs(pack,[...digits('b1_'),'b1_s']);
+  ctx.drawImage(await loadImage(pack.files.get('lua/bg.png')),0,0);
+  ok('组合按包围框中心和顶部移动，红图仍在绿底上且原位置无残留', Object.keys(moved.boxes).length === 1 &&
+    box.x === 60 && box.y === 240 && box.width === 240 && box.height === 140 && pixel(ctx,80,80) === '000000ff' &&
+    pixel(ctx,65,245) === '00ff00ff' && pixel(ctx,110,260) === 'ff0000ff');
+  const block = (ctx,x,y) => Buffer.from(ctx.getImageData(x,y,240,140).data);
+  assert.ok(block(ctx,60,240).equals(block(before.bg.getContext('2d'),30,60)),'组内静态像素未整体平移');
+  const x = before.badges[0].x+30, y = before.badges[0].y+180, nine = await loadImage(pack.files.get('lua/b1_9.png'));
+  assert.ok(pack.lua.includes(`source="week", x=${x}, y=${y}`),'Lua 读数未随组合移动');
+  assert.match(pack.lua,/M\.SEMESTER_MONDAY = \{ y = 2026, m = 9, d = 7 \}/);
+  const next = compose(sample,beijingNow(sunday+60000));
+  ok('换周只变读数，导出背景不含周数', ctx.canvas.toDataURL() === next.bg.toDataURL() &&
+    moved.preview.toDataURL() !== next.preview.toDataURL() && pixel(ctx,x,y+12) === '000099ff');
+  ctx.drawImage(nine,Math.floor(x-nine.width/2),y);
+  ok('按 Lua 坐标叠加第 9 周字图可还原整张预览', ctx.canvas.toDataURL() === moved.preview.toDataURL());
+  group.parts = [...parts].reverse();
+  ok('反转组内顺序后绿底遮住红图', pixel(compose(sample).bg.getContext('2d'),110,260) === '00ff00ff');
+  group.on = false; group.parts.find(p => p.kind === 'image').data = 'unused';
+  ok('隐藏组合不读取图片、不需要开学日期、不携带字图或学期数据', [noTerm,empty].every(base =>
+    Buffer.from(buildFace({...base,design:{...defaults(),decor:[group]}})).equals(plainFace)));
+}
+
 // 实际打包提取的脚本供 test_lua_from_face.mjs 使用。
 if (!fail) {
   fs.writeFileSync(path.join(root, 'out/_extracted_main.lua'), lua);

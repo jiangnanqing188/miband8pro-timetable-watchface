@@ -1,6 +1,15 @@
 // 预览和打包共享排版：坐标使用手环像素，x 是水平中心，y 是顶部。
 const W = 336, H = 480, MAX_DECOR = 6;
 const FONT = 'Arial,"Noto Sans SC","PingFang SC","Noto Sans CJK SC","WenQuanYi Micro Hei",sans-serif';
+const FACES = {bold:'粗体', light:'常规', serif:'衬线', mono:'等宽'};
+const SHAPES = {rect:'矩形', round:'圆角矩形', ellipse:'椭圆', line:'线条'};
+const CROPS = {original:'原比例', square:'正方形', circle:'圆形', portrait:'竖版 3:4', landscape:'横版 4:3'};
+function fontFor(style, size, weight) {
+  const family = style.face === 'serif' ? 'Georgia, serif' : style.face === 'mono' ? 'monospace' : FONT;
+  const bold = style.face === 'light' ? 400 : style.face === 'bold' ? 700 : weight;
+  return `${bold} ${size}px ${family}`;
+}
+const alpha = item => (item.opacity ?? 100) / 100;
 const INK = '#F4F6FA', INK2 = '#BAC4D4', INK3 = '#9CA9BF';
 const CARD = '#101317', CARD_HI = '#1B2028', EDGE = '#303744';
 const LAYOUT = { cardW: 300, cardH: 132 };
@@ -40,22 +49,19 @@ function canvasToBytes(c) {
 // 每组图元共用基线和固定字格，避免数字每分钟跳位、冒号顶到上边。
 let lastStyle, lastGlyphs;
 function glyphsFor({clock, date, week}, badges) {
-  const key = [clock.on, clock.size, clock.color, clock.face, date.on, date.size, date.color, date.short, week.on, week.size, week.color,
-    ...badges.map(b => [b.source, b.size, b.color])].join('|');
+  const key = [date.short, ...badges.map(o => o.source), ...[clock,date,week,...badges].map(o => [o.on,o.size,o.color,o.face,o.opacity])].join('|');
   if (key === lastStyle) return lastGlyphs;
   const glyphs = {};
   function add(k, ch, em, style, weight = 500) {
     const c = canvas(Math.ceil(style.size * em), Math.ceil(style.size * 1.2)), x = ctxOf(c);
-    const font = style.face === 'serif' ? 'Georgia, serif' : FONT;
-    x.font = `${weight} ${style.size}px ${font}`;
+    x.font = fontFor(style,style.size,weight); x.globalAlpha = alpha(style);
     x.fillStyle = style.color; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.fillText(ch, c.width / 2, c.height / 2 + 1, c.width);
     glyphs[k] = c;
   }
   if (clock.on) {
-    const weight = clock.face === 'light' ? 400 : 700;
-    for (const d of '0123456789') add('t' + d, d, .57, clock, weight);
-    add('tc', ':', .31, clock, weight);
+    for (const d of '0123456789') add('t' + d, d, .57, clock, 700);
+    add('tc', ':', .31, clock, 700);
   }
   if (date.on) {
     for (const d of '0123456789') add('d' + d, d, .6, date);
@@ -151,14 +157,37 @@ function emptyCanvas(label) {
   return c;
 }
 
+function cropAspect(item, img) {
+  const mode = item.crop || 'original';
+  return mode === 'original' ? img.width/img.height : mode === 'portrait' ? .75 : mode === 'landscape' ? 4/3 : 1;
+}
+// 贴纸保留原图，只改变当前取景。导出、缩略图和转动图都从这里取可见部分。
+function cropImage(item) {
+  const img = images.get(item.data), aspect = cropAspect(item,img);
+  const c = canvas(item.size*Math.min(1,aspect), item.size/Math.max(1,aspect)), x = ctxOf(c);
+  if (item.crop === 'circle') {
+    x.beginPath(); x.arc(c.width/2,c.height/2,c.width/2,0,2*Math.PI); x.clip();
+  }
+  const zoom = (item.zoom ?? 100)/100;
+  const w = Math.min(img.width, img.height*aspect)/zoom, h = Math.min(img.height,img.width/aspect)/zoom;
+  x.drawImage(img, (img.width-w)*(item.panX ?? 50)/100, (img.height-h)*(item.panY ?? 50)/100, w,h,0,0,c.width,c.height);
+  return c;
+}
 function decoration(layer) {
-  if (layer.kind === 'image') {
-    const img = images.get(layer.data), ratio = layer.size / Math.max(img.width, img.height);
-    const c = canvas(img.width * ratio, img.height * ratio);
-    ctxOf(c).drawImage(img, 0, 0, c.width, c.height);
+  if (layer.kind === 'image') return cropImage(layer);
+  if (layer.kind === 'shape') {
+    const c = canvas(layer.size,layer.height), x = ctxOf(c), w = c.width, h = c.height;
+    x.fillStyle = layer.color;
+    if (layer.shape === 'ellipse') {
+      x.beginPath(); x.ellipse(w/2,h/2,w/2,h/2,0,0,2*Math.PI); x.fill();
+    } else if (layer.shape === 'round') {
+      const r = Math.min(w/2,h/2,layer.radius ?? 18);
+      x.beginPath(); x.moveTo(r,0); x.arcTo(w,0,w,h,r); x.arcTo(w,h,0,h,r);
+      x.arcTo(0,h,0,0,r); x.arcTo(0,0,w,0,r); x.closePath(); x.fill();
+    } else x.fillRect(0,0,w,h);
     return c;
   }
-  const font = `600 ${layer.size}px ${FONT}`;
+  const font = fontFor(layer,layer.size,600);
   const probe = ctxOf(canvas(1, 1)); probe.font = font;
   const c = canvas(clamp(probe.measureText(layer.text).width + 6, 12, W - 16), layer.size * 1.4);
   const x = ctxOf(c); x.font = font; x.fillStyle = layer.color;
@@ -167,14 +196,42 @@ function decoration(layer) {
   return c;
 }
 
+// 成员坐标是组合时的参考位置。移动只改组合锚点；拆开时把同一偏移量还给所有成员。
+const members = item => item.kind === 'group' ? item.parts : [item];
+const decorCount = decor => decor.reduce((n,item) => n + members(item).length, 0);
+const usesWeek = item => members(item).some(o => o.kind === 'badge' && o.source === 'week');
+function measureArt(item) {
+  const layers = members(item).map(part => {
+    const art = part.kind === 'badge' ? Badge.art(part) : { canvas:decoration(part) };
+    const {width,height} = art.canvas, half = Math.ceil(width/2);
+    const left = clamp(part.x, 8+half, W-8-half) - half, top = clamp(part.y,12,H-12-height);
+    return {...art,part,left,top};
+  });
+  const left = Math.min(...layers.map(l => l.left)), top = Math.min(...layers.map(l => l.top));
+  const width = Math.max(...layers.map(l => l.left + l.canvas.width)) - left;
+  const height = Math.max(...layers.map(l => l.top + l.canvas.height)) - top;
+  // 奇数宽成员的锚点偏右半像素，组合的可移动边界取所有成员的交集。
+  const right = Math.max(...layers.map(l => l.left + 2*Math.ceil(l.canvas.width/2)));
+  return {layers,left,top,width,height,rightInset:right-left-Math.ceil(width/2)};
+}
+function paintArt(ctx, art, dx, dy, badges) {
+  ctx.save();
+  for (const {part,canvas,left,top,value} of art.layers) {
+    ctx.globalAlpha = alpha(part); ctx.drawImage(canvas,left+dx,top+dy);
+    if (value && badges) badges.push({ source:part.source, color:part.color, face:part.face, opacity:part.opacity,
+      size:value.size, x:left+dx+value.x, y:top+dy+value.y });
+  }
+  ctx.restore();
+}
+
 function compose(cfg, { date: now, hour, minute } = beijingNow()) {
   const d = cfg.design, boxes = {}, badges = [];
   const bg = background(d.bg, images), moving = d.bg.id === 'motion';
   const staticArt = moving ? canvas(W,H) : bg, back = ctxOf(staticArt);
   let motion, wall;
   // 用最宽日期、两位周次和两张课卡限制拖动范围，换天后仍在屏内。
-  function place(key, item, width, height, maxWidth = width, maxHeight = height) {
-    const minX = 8 + Math.ceil(maxWidth / 2), maxX = W - 8 - Math.ceil(maxWidth / 2);
+  function place(key, item, width, height, maxWidth = width, maxHeight = height, rightInset = Math.ceil(maxWidth/2)) {
+    const minX = 8 + Math.ceil(maxWidth / 2), maxX = W - 8 - rightInset;
     const minY = 12, maxY = H - 12 - maxHeight;
     item.x = clamp(item.x, minX, maxX); item.y = clamp(item.y, minY, maxY);
     const box = { x: Math.floor(item.x - width / 2), y: item.y, width, height, minX, maxX, minY, maxY };
@@ -193,17 +250,15 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
       const data = { x: b.x, y: b.y, count: frames.length, period: item.period, loop: item.loop };
       // 用同一块局部画布缩放各帧。手环资源与浏览器预览的透明边缘和坐标一致。
       const tile = canvas(w, h), pen = ctxOf(tile);
-      motion = { data, item, frame(index) {
+      motion = { data, item, frame(index, sourceOnly = false) {
+        pen.globalAlpha = sourceOnly ? 1 : alpha(item);
         Motion.paint(pen, item, frames, index);
         return tile;
       } };
       return;
     }
-    const art = item.kind === 'badge' ? Badge.art(item) : { canvas: decoration(item) };
-    const img = art.canvas, b = place('custom' + i, item, img.width, img.height);
-    back.drawImage(img, b.x, b.y);
-    if (art.value) badges.push({ source: item.source, color: item.color, size: art.value.size,
-      x: b.x + art.value.x, y: b.y + art.value.y });
+    const art = measureArt(item), b = place('custom' + i, item, art.width, art.height, art.width, art.height, art.rightInset);
+    paintArt(back, art, b.x-art.left, b.y-art.top, badges);
   });
   if (moving) {
     const item = d.bg.wall, cache = [bg];
@@ -277,7 +332,7 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
 function validateActive(cfg) {
   const { cards, week, decor } = cfg.design;
   if (cards.on) Timetable.validate(cfg);
-  else if (week.on || decor.some(o => o.on !== false && o.kind === 'badge' && o.source === 'week')) Timetable.validateStart(cfg.semesterStart);
+  else if (week.on || decor.some(o => o.on !== false && usesWeek(o))) Timetable.validateStart(cfg.semesterStart);
 }
 
 function buildFace(cfg) {
