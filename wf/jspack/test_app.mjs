@@ -520,6 +520,86 @@ console.log('图片裁剪、基础图形与组合');
   group.on = false; group.parts.find(p => p.kind === 'image').data = 'unused';
   ok('隐藏组合不读取图片、不需要开学日期、不携带字图或学期数据', [noTerm,empty].every(base =>
     Buffer.from(buildFace({...base,design:{...defaults(),decor:[group]}})).equals(plainFace)));
+
+  console.log('静态组件旋转与动态背景叠画');
+  const pic = {...photo,x:60,y:40}, line = {...rect,shape:'line',height:8,x:224,y:40};
+  const label = {kind:'text',text:'F7L',size:32,x:90,y:166,color:'#ffffff'};
+  design.decor = [pic,line,label].map(o => ({...o}));
+  const unturned = Buffer.from(buildFace(sample));
+  design.decor = [pic,line,label].map(o => ({...o,angle:0}));
+  ok('图片、线条和文字显式 0° 与旧工程省略角度的整包逐字节一致', unturned.equals(Buffer.from(buildFace(sample))));
+
+  const bounds = ({x,y,width,height}) => [x,y,width,height];
+  // 原图为「红绿 / 蓝白」。直接读包内 PNG，顺时针 90° 后应为「蓝红 / 白绿」。
+  const clockwise = (x,y) => pixel(ctx,x-20,y) === '0000ffff' && pixel(ctx,x+19,y) === 'ff0000ff' &&
+    pixel(ctx,x-20,y+79) === 'ffffffff' && pixel(ctx,x+19,y+79) === '00ff00ff';
+  const rotated = await staticLayers([
+    {...pic,angle:90}, {...line,angle:-30}, label, {...label,x:244,angle:-90},
+    {...pic,y:340,angle:180}, {...pic,x:224,y:340,angle:-180},
+  ]);
+  assert.deepEqual(bounds(rotated.custom0),[40,40,40,80],'80×40 图片直角旋转不多出一行或一列');
+  ok('顺时针 90° 后按新中心和顶部放置，原横图区域无残留', clockwise(60,40) &&
+    pixel(ctx,39,60) === '000000ff' && pixel(ctx,80,60) === '000000ff' && pixel(ctx,60,120) === '000000ff');
+  for (const [box,cx,angle] of [[rotated.custom4,60,180],[rotated.custom5,224,-180]]) {
+    assert.deepEqual(bounds(box),[cx-40,340,80,40],`${angle}° 保持原尺寸`);
+    ok(`${angle}° 图片对角互换`, pixel(ctx,cx-20,350) === 'ffffffff' && pixel(ctx,cx+20,370) === 'ff0000ff');
+  }
+  assert.deepEqual(bounds(rotated.custom1),[178,40,91,57],'100×8 线条转 -30° 后两轴分别向上取整');
+  ok('斜线穿过外包框中心、左下和右上，不沿镜像方向绘制',
+    [[189,88],[223,68],[257,48]].every(([x,y]) => pixel(ctx,x,y) === 'ff0000ff') &&
+    pixel(ctx,189,48) === '000000ff' && pixel(ctx,257,88) === '000000ff');
+
+  // 字宽随系统字体变化；以同一 PNG 的正向字迹为输入，逐像素检查 (u,v) → (v,w-1-u)。
+  const {width:w,height:h} = rotated.custom2;
+  assert.deepEqual(bounds(rotated.custom3),[244-Math.ceil(h/2),166,h,w],'逆时针文字交换宽高并保留顶部锚点');
+  const ink = box => ctx.getImageData(...bounds(box)).data.filter((_,i) => i%4 === 0);
+  const upright = ink(rotated.custom2), turned = ink(rotated.custom3);
+  ok('文字逆时针 90° 的字迹与空白均按像素转位', upright.some(v => v > 128) &&
+    upright.every((v,i) => Math.abs(v-turned[(w-1-i%w)*h+Math.floor(i/w)]) <= 1));
+
+  // 318×169 转 30° 外包框为 360×306，等比缩至 320×272；四个顶点均应保留，而非截去两侧。
+  const fitted = await staticLayers([{...rect,size:318,height:169,x:0,y:130,angle:30}]);
+  assert.deepEqual(bounds(fitted.custom0),[8,130,320,272],'超宽旋转保持比例和两侧 8px 安全边距');
+  ok('缩放后四角仍在框内且没有拉伸或裁边', [[14,260],[83,136],[321,271],[252,395]].every(([x,y]) =>
+    pixel(ctx,x,y) === 'ff0000ff') && pixel(ctx,46,170) === '000000ff' && pixel(ctx,7,260) === '000000ff');
+
+  // 旋转后组合为 [40,260) × [40,160)，移到 (180,220) 即平移 (+30,+180)。
+  const pair = {kind:'group',x:180,y:220,parts:[{...pic,angle:90},
+    {...Badge.create(),source:'week',size:160,x:180,y:80,text:'W',fill:'#0000ff'}]};
+  Object.assign(design.bg,{id:'motion',wall:{...wall,loop:false}});
+  design.decor = [pair];
+  const bytes = Buffer.from(buildFace(sample)), layered = unpack(bytes), view = compose(sample);
+  assert.deepEqual(bounds(view.boxes.custom0),[70,220,220,120],'组合以旋转后的成员外框定位');
+  assert.match(layered.lua,/M\.BADGES = \{\s*\{ source="week", x=210, y=289 \},\s*\}/);
+  checkGlyphs(layered,[...digits('b1_'),'b1_s']);
+  assert.match(layered.lua,/M\.WALL = \{ count=3, period=250, loop=false \}/);
+  assert.deepEqual(backgrounds(layered),['lua/bg.png','lua/bg2.png','lua/bg3.png']);
+  for (const [i,key] of backgrounds(layered).entries()) {
+    const frame = await loadImage(layered.files.get(key));
+    ctx.clearRect(0,0,336,480); ctx.drawImage(frame,0,0);
+    const solid = pixel(images.get(wallFrames[i]).getContext('2d'),10,10);
+    ok(`${key} 保留各帧底色、旋转图片和水平底板，不烘焙周数`, frame.width === 336 && frame.height === 480 &&
+      pixel(ctx,60,60) === solid && clockwise(90,220) && pixel(ctx,131,300) === '0000ffff' &&
+      ctx.getImageData(180,289,60,45).data.every((v,k) => v === (k%4 < 2 ? 0 : 255)));
+    if (i === 0) {
+      const digit = await loadImage(layered.files.get('lua/b1_9.png'));
+      ctx.drawImage(digit,Math.floor(210-digit.width/2),289);
+      assert.ok(digit.width < digit.height && ink({x:180,y:289,width:60,height:45}).some(v => v > 128),'周数字图应竖直且有可见字迹');
+      // 独立解码包内 RLE 封面（次数 + BGRA），与首帧加 Lua 字图逐像素核对。
+      const start = bytes.readUInt32LE(0x20), end = start+12+bytes.readUInt32LE(start+8);
+      const cover = Buffer.alloc(336*480*4);
+      let pos = 0;
+      for (let p=start+20; p<end; p+=5) {
+        const [n,b,g,r,a] = bytes.subarray(p,p+5);
+        cover.fill(Buffer.from([r,g,b,a]),pos,pos+4*n); pos += 4*n;
+      }
+      ok('首帧叠加未旋转的周数字图可还原包内封面和编辑器预览', pos === cover.length &&
+        cover.equals(Buffer.from(ctx.getImageData(0,0,336,480).data)) && ctx.canvas.toDataURL() === view.preview.toDataURL());
+    }
+  }
+  pair.on = false; pair.parts[0].data = 'unused';
+  ok('隐藏旋转组合时不读取图片或学期，所有帧、封面和资源与移除组合一致',
+    Buffer.from(buildFace({...noTerm,design})).equals(Buffer.from(buildFace({...noTerm,design:{...design,decor:[]}}))));
 }
 
 // 实际打包提取的脚本供 test_lua_from_face.mjs 使用。

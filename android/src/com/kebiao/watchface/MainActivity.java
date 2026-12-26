@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
     private static final int PICK_FILE = 1, WRITE_DOWNLOADS = 2;
     private static final int MAX_ANIMATION_FILES = 16;
     private static final String[] IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"};
+    private static final String[] FONT_TYPES = {"font/ttf", "font/otf", "application/x-font-ttf",
+            "application/x-font-opentype", "application/font-sfnt", "application/octet-stream"};
     private static final String[] ANIMATION_TYPES = {"image/gif", "image/webp", "image/png", "image/jpeg"};
     // 老系统的文件管理器可能不认识 .json，选中后再核对文件名。
     private static final String[] JSON_TYPES = {
@@ -40,6 +42,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private boolean pickingImage;
+    private boolean pickingFont;
     private boolean pickingAnimation;
     private boolean requestingWrite;
     private volatile boolean pageReady; // JS 桥接线程只读该标记，不跨线程调用 WebView。
@@ -92,9 +95,10 @@ public class MainActivity extends Activity {
                                              FileChooserParams params) {
                 int mode = params.getMode();
                 boolean multiple = mode == FileChooserParams.MODE_OPEN_MULTIPLE;
-                boolean image = false;
+                boolean image = false, font = false;
                 for (String type : params.getAcceptTypes()) {
                     if (type.startsWith("image/")) image = true;
+                    if (type.startsWith("font/") || ".ttf".equals(type) || ".otf".equals(type)) font = true;
                 }
                 // 本地页只有动图入口允许多选，普通照片和 JSON 仍限单选。
                 boolean supported = mode == FileChooserParams.MODE_OPEN || (multiple && image);
@@ -104,9 +108,10 @@ public class MainActivity extends Activity {
                 }
                 fileCallback = callback;
                 pickingImage = image;
+                pickingFont = font;
                 pickingAnimation = multiple;
                 try {
-                    String[] types = multiple ? ANIMATION_TYPES : image ? IMAGE_TYPES : JSON_TYPES;
+                    String[] types = multiple ? ANIMATION_TYPES : image ? IMAGE_TYPES : font ? FONT_TYPES : JSON_TYPES;
                     Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
@@ -146,11 +151,13 @@ public class MainActivity extends Activity {
             return "image/gif".equals(type) || "image/webp".equals(type);
         }
         if (pickingImage) return Arrays.asList(IMAGE_TYPES).contains(type);
-        if ("application/json".equals(type) || "text/json".equals(type)) return true;
+        if (!pickingFont && ("application/json".equals(type) || "text/json".equals(type))) return true;
         try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (cursor == null || !cursor.moveToFirst()) return false;
             String name = cursor.getString(0);
-            return name != null && name.toLowerCase(Locale.ROOT).endsWith(".json");
+            if (name == null) return false;
+            name = name.toLowerCase(Locale.ROOT);
+            return pickingFont ? name.endsWith(".ttf") || name.endsWith(".otf") : name.endsWith(".json");
         }
     }
 
@@ -181,7 +188,8 @@ public class MainActivity extends Activity {
                 if (!accepts(uri, count)) {
                     showMessage(pickingAnimation
                             ? "请选择可读取的 GIF 或动态 WebP，或 2 至 " + MAX_ANIMATION_FILES + " 张 PNG/JPG/WebP 图片"
-                            : pickingImage ? "请选择可读取的 PNG、JPG 或 WebP 图片" : "请选择可读取的 JSON 文件");
+                            : pickingImage ? "请选择可读取的 PNG、JPG 或 WebP 图片"
+                            : pickingFont ? "请选择可读取的 TTF 或 OTF 字体" : "请选择可读取的 JSON 文件");
                     return;
                 }
                 uris[i] = uri;

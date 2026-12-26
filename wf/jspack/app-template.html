@@ -28,7 +28,7 @@ main.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(428px,43%);ga
 .live,.reset{position:absolute;top:20px;z-index:2;font-size:.82rem;color:#445369;background:#ffffffdf;border:1px solid #dfe5ee;min-height:36px;padding-inline:12px;border-radius:10px;gap:7px}
 .live{left:20px}.live:before{content:"";height:7px;width:7px;border-radius:100%;background:#19aa80}.reset{right:20px}.reset svg{width:15px}
 .live.paused:before{background:var(--red)}
-.watch{position:relative;width:min(51%,clamp(286px,36vh,345px));aspect-ratio: .724;display:grid;place-items:center;isolation:isolate}
+.watch{position:relative;--fit:min(51%,clamp(286px,36vh,345px));width:var(--fit);flex:none;margin:auto;aspect-ratio: .724;display:grid;place-items:center;isolation:isolate}
 .strap{position:absolute;z-index:-2;inset:-70% 16%;background:linear-gradient(90deg,#17191e,#3a3c43 3%,#26282f 6%,#25272d 90%,#303238 95%,#101217),#272930;border-radius:18%;box-shadow:8px 16px 26px #19273f36;overflow:hidden}
 .strap:before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(105deg,transparent 0 1px,#fff1 1px 2px,#0001 2px 3px),linear-gradient(180deg,transparent 22%,#000b 30% 70%,transparent 78%);opacity:.58}
 .case{position:absolute;inset:0;border-radius:24% / 17.4%;background:linear-gradient(115deg,#15171c 6%,#afb3bb 12%,#353842 18%,#08090a 49%,#60636d 68%,#121318 89%);box-shadow:0 0 0 1px #07090e,1px 2px 1px 1px #747983,0 4px 4px 1px #11141b,7px 17px 26px #0a122343,15px 28px 40px #24304c33}
@@ -73,12 +73,12 @@ input[type=color]{width:44px;padding:3px;border-radius:9px;vertical-align:middle
 summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addCourse{width:100%;margin-top:16px;color:var(--blue)}.course-name{font-size:.87rem;font-weight:600}
 #msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:14px 20px;border-radius:12px;box-shadow:0 5px 24px #0a173229;background:#1c2942;color:white;font-size:.9rem;width:max-content;max-width:92%;z-index:5;pointer-events:none}#msg:empty{display:none}#msg.error{background:#982637}
 #warning{color:var(--red);font-size:.85rem;padding:12px 20px 0}.foot{margin-top:16px;color:var(--muted);font-size:.84rem}.foot summary{padding:4px 0;font-weight:500}.foot p{margin-top:6px}
-@media(max-width:1020px){.shell{width:calc(100% - 40px)}main.shell{gap:18px;grid-template-columns:1fr 408px}.pane{padding:20px}.status{display:none}.watch{width:min(67%,292px)}.live,.reset{top:12px}.live{left:12px}.reset{right:12px}.res{bottom:12px;right:12px}}
+@media(max-width:1020px){.shell{width:calc(100% - 40px)}main.shell{gap:18px;grid-template-columns:1fr 408px}.pane{padding:20px}.status{display:none}.watch{--fit:min(67%,292px)}.live,.reset{top:12px}.live{left:12px}.reset{right:12px}.res{bottom:12px;right:12px}}
 @media(max-width:800px){
  .shell{width:min(520px,calc(100% - 28px))}.head{min-height:62px}.brand{gap:7px}.logo{width:31px;height:31px;border-radius:9px;padding:4px}h1{font-size:1.07rem}.model{font-size:.76rem;margin:0;padding-left:9px}.actions{gap:4px}.actions button:not(.primary){font-size:0;gap:0;padding:0;min-width:40px;border:0}
  .actions .primary{position:fixed;inset:auto max(14px,calc((100% - 520px)/2)) calc(12px + env(safe-area-inset-bottom));width:min(520px,calc(100% - 28px));min-height:48px;z-index:4;box-shadow:0 8px 0 12px var(--bg),0 -5px 14px 9px #f5f7fad9;font-size:1rem}
  main.shell{display:block;margin-block:14px calc(100px + env(safe-area-inset-bottom))}.viewer{position:relative;top:0;margin-bottom:16px}
- .stage{height:clamp(285px,41vh,410px);height:clamp(285px,41dvh,410px)}.watch{width:clamp(170px,24vh,243px);width:clamp(170px,24dvh,243px)}
+ .stage{height:clamp(285px,41vh,410px);height:clamp(285px,41dvh,410px)}.watch{--fit:clamp(170px,24vh,243px)}
  .reset,.live{padding:0 8px;min-height:30px;top:9px;font-size:.72rem;gap:5px}.reset{right:9px}.live{left:9px}.res{display:none}.hint{font-size:.76rem;margin-top:10px}
  .pane{padding:18px}nav button{min-height:52px;padding:0 8px;font-size:.92rem}.grid{gap:12px}.tile span{padding:20px 7px 7px;font-size:.76rem}.tile{aspect-ratio:.9;border-radius:9px}.tile[aria-pressed=true]:after{width:17px;height:17px;top:6px;right:6px}.pair{margin-top:16px;gap:8px}.pair button{padding:0 6px;font-size:.85rem}#msg{bottom:calc(74px + env(safe-area-inset-bottom))}.trio select{padding:5px}.period{grid-template-columns:20px 1fr 1fr 34px;gap:4px}.period input{padding:4px 1px}.range{grid-template-columns:5.4em 1fr 3.2em}html{scroll-padding-bottom:95px}
 }
@@ -88,7 +88,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #properties .pair button{min-width:0}#properties h3{font-size:1.05rem}#properties .line{margin-bottom:8px}.field select{max-width:100%}
 @media(max-width:800px) and (min-height:680px){
  .viewer{position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px;margin-top:-6px}
- .stage{height:clamp(268px,37vh,380px);height:clamp(268px,37dvh,380px)}.watch{width:clamp(156px,21vh,223px);width:clamp(156px,21dvh,223px)}.hint{margin-top:6px}
+ .stage{height:clamp(268px,37vh,380px);height:clamp(268px,37dvh,380px)}.watch{--fit:clamp(156px,21vh,223px)}.hint{margin-top:6px}
  html{scroll-padding-top:calc(37vh + 58px);scroll-padding-top:calc(37dvh + 58px)}
 }
 @media(max-width:370px){.pair svg{width:15px}.tools{grid-template-columns:1.15fr 1fr}.tools button{gap:3px}}
@@ -139,6 +139,34 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 @media(any-pointer:coarse){#properties input[type=range]{min-height:44px}}
 @media(max-width:500px){.quickAdd button,.editHeader button{font-size:.82rem;gap:4px}.shapePicker{gap:5px}.shapePicker label{font-size:.77rem}.editHeader{gap:10px}}
 @media(max-width:355px){.quickAdd button svg{display:none}.editHeader button{font-size:.77rem}.quickAdd{gap:5px}.cropTools{padding-inline:8px}}
+@supports(height:1dvh){
+ @media(max-width:800px){.watch{--fit:clamp(170px,24dvh,243px)}}
+ @media(max-width:800px) and (min-height:680px){.watch{--fit:clamp(156px,21dvh,223px)}}
+}
+#stageView{display:flex;position:absolute;inset:0;overflow:hidden;overflow:clip}
+.stage.zoomed #stageView{overflow:auto;overscroll-behavior:contain;cursor:grab}
+.stage.zoomed .watch{width:calc(var(--fit) * var(--mag) * .88);aspect-ratio:336/480}
+.stage.zoomed .screen{width:100%;border-radius:0}.stage.zoomed :is(.case,.strap,.reset,.res,.live:not(.paused)){display:none}
+#stageView.panning #handles{pointer-events:none}#stageView.grabbing{cursor:grabbing;user-select:none}
+.hint select{width:auto;min-height:36px;padding:3px 6px;font-size:.85rem;color:#364766}.hint #panMode{width:auto;padding:0 10px;font-size:.82rem}
+#panMode[aria-pressed=true]{background:var(--tint);color:var(--blue);border-color:var(--blue)}
+@media(max-width:1040px){.hint span{display:none}}
+@media(max-width:800px),(any-pointer:coarse){.hint{gap:5px}.hint button,.hint select{min-width:44px;min-height:44px}.hint button{width:44px}}
+@media(max-width:420px){.hint #playMotion{width:44px;font-size:0;gap:0;padding:0}.hint #panMode{padding:0 5px}}
+@media(max-width:800px) and (min-height:680px){html{scroll-padding-top:calc(clamp(268px,37dvh,380px) + 74px)}}
+.angleTools{display:flex;gap:6px;margin-bottom:10px}.angleTools button,#replaceImage{min-height:44px;padding:0 7px;font-size:.84rem;flex:1;color:var(--blue)}
+#replaceImage{width:100%;margin:0 0 12px}.memberButtons{display:grid;gap:6px;margin:10px 0 14px}
+.memberButtons button{justify-content:space-between;font-size:.88rem;min-height:44px;background:var(--soft);border:0}
+.memberButtons span{overflow:hidden;text-overflow:ellipsis}.memberButtons small{flex:none;color:var(--blue)}
+#editingMember{margin-left:auto}#fontAlert{color:var(--red);margin:12px 6%;font-size:.86rem}
+#fontTools summary{font-size:.84rem;color:var(--blue);min-height:44px;padding:10px 0}#properties #fontTools p{margin:0 0 6px}
+#fontTools .choice{font-size:.84rem}#fontTools button{min-height:44px;font-size:.86rem}
+.assetKind{white-space:normal;overflow-wrap:anywhere}.assetFilters{display:block;margin:8px 0 12px}
+.assetFilters label{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px}
+.assetEditor{width:100%;padding:9px 6px;display:grid;gap:9px}.assetActions{display:flex;gap:8px}
+.assetActions button{flex:1;background:white;color:var(--blue);border:1px solid var(--line)}.assetActions .assetSave{background:var(--blue);color:white}
+.assetEditor [aria-invalid=true]{border-color:var(--red)}.assetRow .assetEdit{color:var(--blue)}
+@media(max-width:360px){.assetRow{gap:1px;padding-inline:3px}.assetRow .assetUse{gap:5px}.assetThumb{width:32px;height:32px}}
 </style>
 </head>
 <body>
@@ -186,16 +214,20 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
     <div class="stage">
       <span class="live">实时预览</span>
       <button class="reset" id="resetLayout" aria-label="重置位置" title="将可见且未锁定的组件移回默认位置"><svg aria-hidden="true"><use href="#reset"/></svg>重置位置</button>
-      <div class="watch"><div class="strap"></div><div class="case"></div>
+      <div id="stageView" role="region" aria-label="画布视窗"><div class="watch"><div class="strap"></div><div class="case"></div>
         <div class="screen"><canvas id="pv" width="336" height="480" aria-label="手环表盘预览"></canvas><div id="handles"></div></div>
-      </div>
+      </div></div>
       <span class="res">336 × 480 px</span>
     </div>
     <div class="hint">
       <button id="undo" aria-label="撤销" title="撤销" disabled><svg aria-hidden="true"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 8"/></svg></button>
       <button id="redo" aria-label="重做" title="重做" disabled><svg aria-hidden="true"><path d="m15 5 6 6-6 6m5-6H10q-7 0-7 8"/></svg></button>
+      <select id="viewZoom" aria-label="画布缩放" title="只缩放预览，不改变导出尺寸">
+        <option value="1">全图</option><option value="1.5">1.5 倍</option><option value="2">2 倍</option><option value="3">3 倍</option>
+      </select>
+      <button id="panMode" aria-pressed="false" hidden title="平移画布，不移动组件">平移</button>
       <button id="playMotion" hidden></button>
-      <span>点按编辑，拖动或用方向键移动</span>
+      <span id="viewHint">点按编辑，拖动或用方向键移动</span>
     </div>
   </section>
   <div>
@@ -270,7 +302,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         <p class="muted">数据组件能把标题、图标和实时读数组成卡片。文字、图片和图形都在读数下方。</p>
         </div>
         <div id="inspector" hidden>
-        <div class="line editHeader"><button class="plain" id="back">‹ 全部组件</button><button class="plain" id="collectPart">收藏组件</button><button class="plain" id="exportPart">保存组件</button></div>
+        <div class="line editHeader"><button class="plain" id="back">‹ 全部组件</button><small id="editingMember" hidden></small><button class="plain" id="collectPart">收藏组件</button><button class="plain" id="exportPart">保存组件</button></div>
         <div class="block" id="properties"></div>
         <section id="semester" class="block" hidden>
         <label class="field" for="semesterStart">开学日期（所在周为第 1 周）</label>
@@ -288,8 +320,10 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
         </section>
         </div>
       </section>
+      <p id="fontAlert" role="status" hidden></p>
       <details id="library"><summary>我的素材库 <small id="assetCount"></small></summary>
         <p class="muted">点素材即可复用。只存本机，换设备请另存文件。</p>
+        <div id="assetTools" hidden></div>
         <p id="assetStatus" role="status"></p><div id="assetList"></div>
       </details>
     </div>
@@ -299,6 +333,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 <input type="file" id="cfgFile" accept=".json,application/json" hidden>
 <input type="file" id="partFile" accept=".json,application/json" hidden>
 <input type="file" id="picture" accept="image/png,image/jpeg,image/webp" hidden>
+<input type="file" id="fontFile" accept="font/ttf,font/otf,.ttf,.otf" hidden>
 <input type="file" id="motionFile" accept="image/gif,image/webp,image/png,image/jpeg" multiple hidden>
 <input type="file" id="wallFile" accept="image/gif,image/webp,image/png,image/jpeg" multiple hidden>
 <input type="file" id="wallPackage" accept=".json,application/json" hidden>
@@ -311,7 +346,8 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 /*__MOTION__*/
 /*__DESIGNER__*/
 </script>
-<script>/*__EDITOR__*/
+<script>/*__FONTS__*/
+/*__EDITOR__*/
 /*__LIBRARY__*/</script>
 </body>
 </html>

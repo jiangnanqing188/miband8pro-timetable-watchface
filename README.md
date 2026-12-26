@@ -16,7 +16,7 @@
 4. 想把几项一起移动或留作下次用，在「全部组件 → 组合多个组件」勾选它们，点「组合所选」再点「收藏组件」。下次展开「我的素材库」即可复用。
 5. 点「生成表盘」，在手机上用 Gadgetbridge 打开 `kebiao.face`。普通表盘 ID 为 `167200916`，仅动图贴纸为 `167200917`，使用动态背景（含同时使用贴纸）为 `167200918`。同 ID 会替换，请先备份。
 
-**1.5 支持换字体、裁剪图片、调不透明度、画图形、组合组件和本机收藏。** 支持导入 1.4 工程，原有图层排序、复制、锁定、隐藏、对齐、撤销和重做保留。自制组件共 6 个名额，组合按成员数计算。[摆放和管理组件](手机App说明.md#摆放组件) · [做一枚可复用的组件](手机App说明.md#做一枚可复用的组件)。
+**1.6 可以放大画布、旋转文字 / 图片 / 图形、原位换图、直接编辑组内成员，给收藏改名和分类。** 也可导入自有或获授权的 TTF / OTF 字体。字体文件只存本机，不随工程、组件或 `.face` 分发；换设备需重新导入同一文件。支持 1.5 工程和旧收藏。自制组件共 6 个名额，组合按成员数计算。[摆放和管理组件](手机App说明.md#摆放组件) · [制作可复用的组件](手机App说明.md#做一枚可复用的组件) · [管理本机字体](手机App说明.md#导入与管理本机字体)。
 
 **动态背景和动图贴纸可同时播放。** 「添加动图 → 单图做动作」能让一张人物图呼吸、蹦跳或摇摆，也可以导入 GIF、动态 WebP 或多张图片。背景最多 6 帧，贴纸最多 16 帧、长边 160 像素，两层可独立调速，默认亮屏播一次。动态背景表盘设有 4 MiB 的软件试用上限，并非设备规格。已验证浏览器和包内 Lua 模拟，手环安装、播放、内存和耗电仍需实测。[动图导入和帧编辑](手机App说明.md#制作动图贴纸)。
 
@@ -26,7 +26,7 @@
 
 ## 开发与验证
 
-`wf/jspack/app-template.html` 和 `editor.js` 负责界面及本地文件，`library.js` 管理本机素材库（IndexedDB），`motion.js` 负责内置动效与拆帧，`backgrounds.js`、`badge.js`、`designer.js` 负责绘制与打包资源，`timetable.js` 处理课表和 Lua 数据，`facepack.js` 写入二进制。手环逻辑 `wf/app/lua/main.lua` 也供电脑端 `wf/make_project.py` 使用。
+`wf/jspack/app-template.html` 和 `editor.js` 负责界面及本地文件，`library.js` 与 `fonts.js` 分别管理本机素材和授权字体（IndexedDB），`motion.js` 负责内置动效与拆帧，`backgrounds.js`、`badge.js`、`designer.js` 负责绘制与打包资源，`timetable.js` 处理课表和 Lua 数据，`facepack.js` 写入二进制。手环逻辑 `wf/app/lua/main.lua` 也供电脑端 `wf/make_project.py` 使用。
 
 ```bash
 node wf/jspack/bundle.mjs
@@ -36,10 +36,12 @@ node wf/jspack/test_lua_from_face.mjs    # 紧接上一步，运行包内脚本
 node wf/test/run_test.mjs                # 旧电脑格式与新版显示逻辑
 node wf/jspack/test_editor.mjs           # 可选：Chrome 电脑 / 手机尺寸交互回归
 node wf/jspack/test_basics.mjs           # 可选：Chrome 裁剪分享、组合拖动、素材库及存储异常
+node wf/jspack/test_tools.mjs            # 可选：Chrome 缩放平移、旋转与封面像素、换图、组内编辑、分类和字体
 node wf/jspack/test_pack.mjs             # 可选：与已有 Java 参考包逐字节比对
 ```
 
 - 画布与 Lua 测试分别需要 `@napi-rs/canvas` 和 `fengari`（在 `wf/` 下安装测试依赖）。浏览器回归另需 `playwright` 和 Chrome，可用 `CHROME_BIN` 指定浏览器路径。都不是离线编辑器的运行依赖。
+- `test_tools.mjs` 不附带字体。若要测试有效字体导入、保存重开及缺字库时阻止导出，运行前设置 `STUDIO_TEST_FONT` 为允许测试者使用的 TTF 文件绝对路径，建议选数字外形与默认粗体不同的字体。未设置时会明确跳过真文件分支。
 - `test_app.mjs` 会写入 `out/kebiao-app.face` 和 `out/_extracted_*.lua`，使用的是**测试课表**。`test_pack.mjs` 需要 Python/Pillow 及同一次旧版构建的 `wf/build/face/app/lua/`、`wf/preview_morning.png`、`out/kebiao.face`。
 - Android：运行 `bash android/build.sh`，自动重新生成并内嵌 HTML。需要 JDK、`zip`、`tools-sdk/`（或 `SDK` 指定目录）下的 Android 34 平台和 build-tools（本机使用 36.1.0）。准备自己的 `android/build/debug.keystore`（别名 `kebiao`），升级须保留原密钥；构建脚本不会自动换签。按提示输入口令或由本地环境提供 `KEBIAO_KS_PASS`，不要提交签名材料。
 

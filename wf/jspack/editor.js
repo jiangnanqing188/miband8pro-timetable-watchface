@@ -7,7 +7,7 @@ const builtins = { clock: ['时间', 'clockIcon'], date: ['日期', 'calendar'],
 const sizes = { clock: [34, 112], date: [16, 34], week: [16, 36], text: [14, 60], image: [28, 300], badge: [150, 300], motion: [28, Motion.maxSide], shape:[8,320] };
 const lettering = ['clock','date','week','text','badge'];
 const combinable = ['text','image','shape','badge'];
-const styleDefaults = {opacity:100, zoom:100, panX:50, panY:50, radius:18};
+const styleDefaults = {opacity:100, zoom:100, panX:50, panY:50, radius:18, angle:0};
 function initial() {
   const { date: now } = beijingNow();
   return {
@@ -18,6 +18,7 @@ function initial() {
   };
 }
 let state = initial(), selected = '', boxes = {}, drag, messageTimer, saveTimer;
+let memberIndex = -1;
 let blockedSave = false;
 // 只在本次编辑期间保留撤销记录。大照片按总体积限制，避免多次编辑耗尽手机内存。
 const past = [], future = [];
@@ -44,7 +45,7 @@ async function travel(from, to) {
   if (!from.length && !invalidEdit) return;
   // 未填完的表单没有进历史。第一次撤销只丢弃本次无效输入，不多退一步。
   const snapshot = invalidEdit ? latest : from[from.length-1], previous = selected;
-  const wasBlocked = blockedSave, id = layer(previous)?.[layerId];
+  const wasBlocked = blockedSave, id = layer(previous)?.[layerId], previousMember = memberIndex;
   document.body.inert = true;
   try {
     await restore(snapshot.raw);
@@ -52,7 +53,10 @@ async function travel(from, to) {
     if (!invalidEdit) { to.push(latest); latest = from.pop(); }
     if (builtins[previous]) selected = previous;
     else if (snapshot.ids.includes(id)) selected = 'custom' + snapshot.ids.indexOf(id);
+    const group = layer(selected);
+    if (group?.kind === 'group' && !group.locked && group.on !== false && group.parts[previousMember]) memberIndex = previousMember;
     refresh(); persist(); $('#msg').textContent = '';
+    if (viewZoom.value !== '1') centerView();
   } catch (err) { tell(err.message, true); }
   finally { document.body.inert = false; }
 }
@@ -94,7 +98,9 @@ function layer(key) {
 }
 function layerName(key) {
   if (builtins[key]) return builtins[key][0];
-  const item = layer(key);
+  return partName(layer(key));
+}
+function partName(item) {
   if (item.kind === 'shape') return SHAPES[item.shape];
   if (item.kind === 'group') return `组合 · ${item.parts.length} 项`;
   if (item.kind === 'badge') return item.text || Badge.sources[item.source];
@@ -102,6 +108,7 @@ function layerName(key) {
   return item.kind === 'image' ? '图片贴纸' : item.text || '文字';
 }
 function switchTab(id) {
+  if (id !== 'widgets' && memberIndex >= 0) { memberIndex = -1; draw(); showProperties(); }
   for (const btn of document.querySelectorAll('[data-tab]')) {
     const show = btn.dataset.tab === id;
     btn.setAttribute('aria-pressed', show);
@@ -130,6 +137,8 @@ function checkDesign(d) {
   if (d.decor.filter(o => o?.kind === 'motion').length > 1) throw new Error('每张表盘只能添加一个动图贴纸');
   function check(k, o) {
     requireValid(o && integer(o.x, 0, W) && integer(o.y, 0, H));
+    if (o.angle !== undefined) requireValid(rotatable.includes(k) && integer(o.angle,-180,180));
+    if (o.fontId !== undefined) requireValid(lettering.includes(k) && FontBank.validId(o.fontId));
     requireValid((o.on === undefined || typeof o.on === 'boolean') && (o.locked === undefined || typeof o.locked === 'boolean'));
     if (k === 'cards' || k === 'group') return;
     requireValid(integer(o.size, ...sizes[k]) && (k === 'image' || k === 'motion' || color(o.color)));
@@ -182,10 +191,11 @@ async function restore(raw) {
   const sources = [bg.photo, ...(bg.wall?.frames || []), ...cfg.design.decor.flatMap(imageSources)];
   const loaded = await decodeImages(sources);
   if (bg.wall) checkWallSize(bg.wall.frames,loaded);
+  await FontBank.prepare(cfg.design);
   // 原版备份的 weeks 可能是数字列表，统一成编辑框可读的表达式。
   for (const c of cfg.courses) if (Array.isArray(c.weeks)) c.weeks = Timetable.compactWeeks(Timetable.parseWeeks(c.weeks));
   images.clear(); loaded.forEach((img, src) => images.set(src, img));
-  state = cfg; selected = ''; blockedSave = false;
+  state = cfg; selected = ''; memberIndex = -1; blockedSave = false;
 }
 function imageSources(item) {
   if (item.kind === 'motion') return item.frames;
@@ -262,10 +272,14 @@ if (window.IntersectionObserver) new IntersectionObserver(([entry]) => {
 function draw() {
   const now = beijingNow();
   const area = $('#handles'), live = $('.live');
+  const alert = $('#fontAlert');
+  alert.hidden = !missingFont(state.design);
+  alert.textContent = alert.hidden ? '' : '本机缺少字体，正在用默认字体预览。生成前请在组件中导入同一字体，或改用内置字体。';
   // 输入中的不完整周次等保留上一帧，但不允许继续操作已经失效的组件。
   try { validateActive(state); } catch {
     previewMotion();
     boxes = {}; drag = null; area.classList.remove('snapX', 'snapY'); area.replaceChildren();
+    if (memberIndex >= 0) { memberIndex = -1; showProperties(); }
     live.textContent = '预览已暂停'; live.classList.add('paused');
     $('#curWeek').textContent = '';
     return;
@@ -278,18 +292,19 @@ function draw() {
   const week = Timetable.weekOf(state.semesterStart, now.date);
   $('#curWeek').textContent = week < 1 ? '尚未开学，开学后显示教学周' : week > 99 ? '学期已超过 99 周，请检查开学日期' : `今天是第 ${week} 周`;
   for (const el of [...area.children]) if (!boxes[el.dataset.key]) el.remove();
-  for (const [key, b] of Object.entries(boxes)) {
+  for (const key of Object.keys(boxes)) {
+    const child = memberIndex >= 0 && selected === key, b = child ? editBox() : boxes[key];
     let el = area.querySelector(`[data-key="${key}"]`);
     if (!el) {
       el = document.createElement('button'); el.className = 'handle'; el.dataset.key = key;
       area.appendChild(el);
     }
     const locked = !!layer(key).locked;
-    el.setAttribute('aria-label', `${layerName(key)}，点按编辑，${locked ? '位置已锁定' : '方向键移动'}`);
+    el.setAttribute('aria-label', `${child ? partName(editItem()) : layerName(key)}，点按编辑，${locked ? '位置已锁定' : '方向键移动'}`);
     el.classList.toggle('locked', locked);
     el.classList.toggle('selected', !$('#widgets').hidden && selected === key);
     Object.assign(el.style, { left: `${100*b.x/W}%`, top: `${100*b.y/H}%`, width: `${100*b.width/W}%`,
-      height: `${100*b.height/H}%`, zIndex: layer(key).kind === 'motion' ? 8 : key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
+      height: `${100*b.height/H}%`, zIndex: child ? 17 : layer(key).kind === 'motion' ? 8 : key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
   }
 }
 function changed(continuous = false) {
@@ -330,7 +345,7 @@ $('#toggleTemplates').onclick = () => {
       const d = template(id); d.decor = state.design.decor;
       d.bg = { ...state.design.bg, id:d.bg.id, dim:0 };
       for (const key of Object.keys(builtins)) if (state.design[key].locked) d[key] = state.design[key];
-      state.design = d; selected = ''; refresh(); persist();
+      state.design = d; selected = ''; memberIndex = -1; refresh(); persist();
       if (id === 'study') selectLayer('cards');
     };
     list.appendChild(btn);
@@ -470,18 +485,18 @@ $('#exportBg').onclick = () => {
   try { tell(download(canvasToBytes(background(state.design.bg, images)), '表盘背景.png', 'image/png')); }
   catch (err) { tell(err.message, true); }
 };
-let imageTarget;
+let imageTarget, imageOwner;
 function pickPicture(target) {
-  imageTarget = target;
+  imageTarget = target; imageOwner = editItem();
   $('#picture').click();
 }
 $('#uploadBg').onclick = () => pickPicture('photo');
 $('#addImage').onclick = () => pickPicture('sticker');
-$('#picture').oncancel = () => { imageTarget = null; };
+$('#picture').oncancel = () => { imageTarget = imageOwner = null; };
 $('#picture').onchange = async e => {
   const file = e.target.files[0], target = imageTarget, photo = target === 'photo';
-  const owner = state, item = layer(selected);
-  imageTarget = null; e.target.value = '';
+  const owner = state, item = imageOwner;
+  imageTarget = imageOwner = null; e.target.value = '';
   if (!file) return;
   const url = URL.createObjectURL(file);
   try {
@@ -500,12 +515,12 @@ $('#picture').onchange = async e => {
     ctxOf(c).drawImage(img, 0, 0, c.width, c.height);
     const data = c.toDataURL(photo ? 'image/jpeg' : 'image/png', .9);
     const reduced = await loadImage(data);
-    if (state !== owner || (target === 'icon' && layer(selected) !== item)) return;
+    if (state !== owner || (['icon','replace'].includes(target) && editItem() !== item)) return;
     if (photo) {
       Object.assign(state.design.bg, { id: 'photo', photo: data, zoom: 100, panX: 50, panY: 50 });
       images.set(data, reduced); showBackground(); changed();
-    } else if (target === 'icon') {
-      images.set(data, reduced); layer(selected).data = data; changed(); showProperties();
+    } else if (target === 'icon' || target === 'replace') {
+      images.set(data, reduced); prepareEdit().data = data; editChanged(); showProperties();
     } else {
       if (decorCount(state.design.decor) >= MAX_DECOR) throw new Error('最多添加 6 个自制组件');
       images.set(data, reduced); addDecor({ kind: 'image', data, size: 108 });
@@ -596,8 +611,7 @@ $('#makeGroup').onclick = () => {
   const decor = state.design.decor, parts = indices.map(i => decor[i]);
   if (parts.length < 2 || parts.some(o => !combinable.includes(o.kind) || o.locked || o.on === false)) return;
   const group = {kind:'group',parts};
-  const art = measureArt(group);
-  group.x = art.left + Math.ceil(art.width/2); group.y = art.top;
+  anchorGroup(group);
   // 在最上方所选项的位置插入；未选项及组内成员各自保持原来的先后顺序。
   const top = indices[indices.length-1];
   decor[top] = group;
@@ -605,14 +619,35 @@ $('#makeGroup').onclick = () => {
   $('#groupTools').open = false;
   changed(); selectLayer('custom' + decor.indexOf(group));
 };
+function anchorGroup(group) {
+  const art = measureArt(group);
+  group.x = art.left + Math.ceil(art.width/2); group.y = art.top;
+  // 成员改变尺寸、旋转或拖到屏幕边缘后，把夹紧的真实坐标写回工程。
+  for (const {part,left,top,canvas} of art.layers) { part.x = left+Math.ceil(canvas.width/2); part.y = top; }
+}
+function editItem() {
+  const item = layer(selected);
+  return memberIndex < 0 ? item : item.parts[memberIndex];
+}
+function editBox() { return memberIndex < 0 ? boxes[selected] : boxes[selected]?.members[memberIndex]; }
+// 只在真正改动时将整组位移落实到成员坐标，单纯选中/退出不改工程或历史。
+function positionMembers(group, box) {
+  group.parts.forEach((part,i) => {
+    const b = box.members[i]; part.x = b.x+Math.ceil(b.width/2); part.y = b.y;
+  });
+}
+function prepareEdit() {
+  if (memberIndex >= 0) positionMembers(layer(selected),boxes[selected]);
+  return editItem();
+}
+function editChanged(continuous = false) {
+  if (memberIndex >= 0) anchorGroup(layer(selected));
+  changed(continuous);
+}
 function ungroup() {
   const group = layer(selected), box = boxes[selected];
   if (group.kind !== 'group' || !box || group.locked) return;
-  const art = measureArt(group);
-  for (const {part,left,top,canvas} of art.layers) {
-    part.x = box.x + left - art.left + Math.ceil(canvas.width/2);
-    part.y = box.y + top - art.top;
-  }
+  positionMembers(group,box);
   state.design.decor.splice(Number(selected.slice(6)),1,...group.parts);
   changed(); selectLayer(''); tell('已拆开，可以分别编辑');
 }
@@ -629,8 +664,12 @@ function shiftLayer(btn) {
   changed(); btn.focus({preventScroll:true}); row.scrollIntoView({block:'nearest'});
   $('#moved').textContent = `${layerName(target)}已${up ? '上移' : '下移'}，从前往后第 ${[...list.children].indexOf(row)+1} 层`;
 }
-function selectLayer(key) {
-  selected = key; switchTab('widgets'); renderLayers(); showProperties();
+function selectLayer(key, index = -1) {
+  const wasChild = memberIndex >= 0;
+  selected = key; memberIndex = index;
+  if (wasChild || index >= 0) draw();
+  switchTab('widgets'); renderLayers(); showProperties();
+  if (!drag && key && $('#viewZoom').value !== '1') centerView();
   if (!drag && matchMedia('(max-width:800px)').matches && $('.panel').getBoundingClientRect().top < 50) {
     $('.panel').scrollIntoView({block:'start'});
   }
@@ -660,7 +699,7 @@ function addDecor(item) {
 }
 $('#addBadge').onclick = () => addDecor(Badge.create());
 $('#addShape').onclick = () => addDecor({kind:'shape',shape:'round',size:210,height:74,color:'#142445',opacity:75,y:190});
-$('#back').onclick = () => selectLayer('');
+$('#back').onclick = () => selectLayer(memberIndex >= 0 ? selected : '');
 $('#addText').onclick = () => addDecor({ kind: 'text', text: '我的文字', color: '#ffffff', size: 28 });
 function effectThumb(preset) {
   const c = Motion.effect(preset, preset === 'meteor' ? 1 : 6);
@@ -838,50 +877,64 @@ function options(choices, value) {
 }
 const componentNames = {text:'自制文字', image:'图片贴纸', badge:'自制数据组件', motion:'动图贴纸', shape:'基础图形', group:'组合组件'};
 const percentProps = ['opacity','zoom','panX','panY'];
+const unit = key => key === 'angle' ? '°' : percentProps.includes(key) ? '%' : '';
+function fieldValue(key) {
+  const b = editBox();
+  if (memberIndex >= 0 && b && (key === 'x' || key === 'y')) return key === 'x' ? b.x+Math.ceil(b.width/2) : b.y;
+  return editItem()[key] ?? styleDefaults[key];
+}
 const radiusLimit = o => Math.floor(Math.min(o.size,o.height)/2);
 function showProperties() {
-  const pane = $('#properties'), b = boxes[selected];
+  const pane = $('#properties'), b = editBox(), child = memberIndex >= 0;
   $('#inspector').hidden = !selected; $('#catalog').hidden = !!selected;
-  $('#semester').hidden = !['week', 'cards'].includes(selected) && !(selected.startsWith('custom') && usesWeek(layer(selected)));
+  $('#semester').hidden = !['week', 'cards'].includes(selected) && !(selected.startsWith('custom') && usesWeek(editItem()));
   $('#classes').hidden = selected !== 'cards';
+  $('#back').textContent = child ? '‹ 返回组合' : '‹ 全部组件';
+  $('#collectPart').hidden = $('#exportPart').hidden = child;
+  $('#editingMember').hidden = !child;
+  if (child) $('#editingMember').textContent = `组内编辑 · ${memberIndex+1} / ${layer(selected).parts.length}`;
   if (!selected) { pane.replaceChildren(); return; }
-  const o = layer(selected), kind = builtins[selected] ? selected : o.kind;
+  const o = editItem(), kind = builtins[selected] ? selected : o.kind;
   const title = builtins[selected] ? layerName(selected) : componentNames[kind];
   const range = (label, key, low, high) => {
-    const value = Math.min(high, o[key] ?? styleDefaults[key]);
-    return `<label class="range" for="edit-${key}">${label}<input id="edit-${key}" type="range" data-prop="${key}" min="${low}" max="${high}" value="${value}"><output>${value}${percentProps.includes(key) ? '%' : ''}</output></label>`;
+    const value = Math.min(high,fieldValue(key));
+    return `<label class="range" for="edit-${key}">${label}<input id="edit-${key}" type="range" data-prop="${key}" min="${low}" max="${high}" value="${value}"><output>${value}${unit(key)}</output></label>`;
   };
   const max = kind === 'date' && !o.short ? 24 : sizes[kind]?.[1];
-  const full = !builtins[selected] && decorCount(state.design.decor) + members(o).length > MAX_DECOR;
-  const faceField = `<label class="field" for="fontFace">字体<select id="fontFace" data-prop="face">${options(kind === 'clock' ? FACES : {'':'默认', ...FACES},o.face)}</select></label>`;
+  const full = !child && !builtins[selected] && decorCount(state.design.decor) + members(o).length > MAX_DECOR;
+  const faceField = `<label class="field" for="fontFace">字体<select id="fontFace" data-prop="face">${options(kind === 'clock' ? FACES : {'':'默认', ...FACES},o.fontId ? null : o.face)}${FontBank.options(o)}</select></label>`;
   const sizeName = {motion:'动图大小',image:'图片大小',badge:'组件宽度',shape:'宽度'}[kind] || '字号';
   pane.innerHTML = `<div class="line layerTitle"><h3>${title}</h3>
-      ${!builtins[selected] && kind !== 'motion' ? `<button class="plain" id="copyDecor" ${full ? 'disabled title="最多添加 6 个自制组件，组合按成员数计算"' : ''}>${icon('copyIcon')}复制</button>` : ''}
-      ${builtins[selected] ? '' : '<button class="plain danger" id="delDecor">移除组件</button>'}</div>
-    <div class="layerChoices"><label class="choice"><input type="checkbox" data-prop="on" ${o.on !== false ? 'checked' : ''}>显示在表盘上</label>
-      <label class="choice"><input type="checkbox" data-prop="locked" ${o.locked ? 'checked' : ''}>锁定位置</label></div>
+      ${!child && !builtins[selected] && kind !== 'motion' ? `<button class="plain" id="copyDecor" ${full ? 'disabled title="最多添加 6 个自制组件，组合按成员数计算"' : ''}>${icon('copyIcon')}复制</button>` : ''}
+      ${child || builtins[selected] ? '' : '<button class="plain danger" id="delDecor">移除组件</button>'}</div>
+    ${child ? '' : `<div class="layerChoices"><label class="choice"><input type="checkbox" data-prop="on" ${o.on !== false ? 'checked' : ''}>显示在表盘上</label>
+      <label class="choice"><input type="checkbox" data-prop="locked" ${o.locked ? 'checked' : ''}>锁定位置</label></div>`}
     ${full && kind !== 'motion' ? '<p class="muted">复制后会超过 6 项，组合按成员数计算。</p>' : ''}
     ${kind === 'clock' ? `<p class="muted">手环按北京时间显示，表盘唤醒时和每分钟刷新。</p>
       <div class="pair">${faceField}<label class="field">时间格式<select data-prop="twelve"><option value="24">24 小时制</option><option value="12" ${o.twelve?'selected':''}>12 小时制</option></select></label></div>` : ''}
     ${kind === 'badge' ? Badge.fields(o) : ''}
     ${kind === 'motion' ? (o.on === false ? '<p class="muted">勾选「显示在表盘上」后可预览和编辑动图。</p>' : motionFields(o)) : ''}
-    ${kind === 'image' ? `<fieldset class="cropTools"><legend class="sr">图片裁剪</legend>
+    ${kind === 'image' ? `<button id="replaceImage">替换图片</button><fieldset class="cropTools"><legend class="sr">图片裁剪</legend>
       <div class="line"><label for="imageCrop">裁剪</label><select id="imageCrop" data-prop="crop">${options(CROPS,o.crop)}</select><button class="plain" id="resetCrop">还原</button></div>
       ${range('放大取景','zoom',100,300)}${range('左右取景','panX',0,100)}${range('上下取景','panY',0,100)}</fieldset>` : ''}
-    ${kind === 'group' ? `<p class="muted groupSummary">${o.parts.map(p => esc(p.kind === 'shape' ? SHAPES[p.shape] : p.text || componentNames[p.kind])).join(' · ')}</p>
+    ${kind === 'group' ? `<p class="muted">${o.locked || o.on === false ? '先显示并解锁组合，再编辑其中一项。' : '点一项单独修改，其他成员留在原位。'}</p>
+      <div class="memberButtons">${o.parts.map((part,i) => `<button data-member="${i}" ${!b || o.locked ? 'disabled' : ''}><span>${i+1} · ${esc(partName(part))}</span><small>编辑 ›</small></button>`).join('')}</div>
       <button id="ungroup" ${!b || o.locked ? 'disabled' : ''}>拆开组合</button>
-      <p class="muted">${o.locked || o.on === false ? '先显示并解锁组合。' : ''}拆开后可分别编辑，位置不变。</p>` : ''}
+      <p class="muted">要单独删除、复制或调整层级，请先拆开组合。</p>` : ''}
     ${kind === 'shape' ? `<fieldset><legend class="sr">选择图形</legend><div class="shapePicker">${Object.entries(SHAPES).map(([id,name]) =>
       `<label for="shape-${id}" class="${id === o.shape ? 'picked' : ''}"><input type="radio" name="shape" data-prop="shape" id="shape-${id}" value="${id}" ${id === o.shape ? 'checked' : ''}><i class="${id === 'line' ? 'stroke' : id}" aria-hidden="true"></i>${name}</label>`).join('')}</div></fieldset>` : ''}
     ${kind === 'text' ? `<label class="field">文字内容<input id="caption" data-prop="text" maxlength="48" value="${esc(o.text)}"></label>` : ''}
     ${kind === 'date' ? `<label class="choice"><input type="checkbox" data-prop="short" ${o.short ? '' : 'checked'}>显示年份和时段</label>` : ''}
     ${kind !== 'clock' && lettering.includes(kind) ? faceField : ''}
+    ${lettering.includes(kind) ? FontBank.tools(o) : ''}
     ${sizes[kind] ? range(sizeName,'size',sizes[kind][0],max) : ''}
     ${kind === 'shape' ? range(o.shape === 'line' ? '粗细' : '高度','height',1,o.shape === 'line' ? 24 : 320) : ''}
     ${kind === 'shape' && o.shape === 'round' ? range('圆角','radius',0,radiusLimit(o)) : ''}
     ${lettering.includes(kind) || kind === 'shape' ? `<label class="choice colorChoice"><input type="color" data-prop="color" value="${o.color}">${kind === 'shape' ? '填充颜色' : '文字颜色'}</label>` : ''}
     ${sizes[kind] ? range('不透明度','opacity',0,100) : ''}
-    ${kind === 'image' ? '<button id="animateImage">把图片变成动图</button>' : ''}
+    ${rotatable.includes(kind) ? `${range('旋转角度','angle',-180,180)}<div class="angleTools">
+      <button data-turn="-90">左转 90°</button><button data-turn="0">回正</button><button data-turn="90">右转 90°</button></div>` : ''}
+    ${!child && kind === 'image' ? '<button id="animateImage">把图片变成动图</button>' : ''}
     ${b ? `<fieldset ${o.locked ? 'disabled' : ''}><legend class="sr">组件位置</legend>
       ${range('左右位置','x',b.minX,b.maxX)}${range('上下位置','y',b.minY,b.maxY)}
       <div class="alignTools">${Object.entries(alignments).map(([id,label]) =>
@@ -900,29 +953,44 @@ function syncCrop(item) {
   $('#edit-panY').disabled = !zoomed && img.width/img.height >= aspect;
 }
 function syncPosition() {
-  const b = boxes[selected];
+  const b = editBox();
   for (const el of document.querySelectorAll('#properties input[type=range]')) {
     const prop = el.dataset.prop;
     if (b && prop === 'x') { el.min = b.minX; el.max = b.maxX; }
     if (b && prop === 'y') { el.min = b.minY; el.max = b.maxY; }
-    if (prop === 'radius') el.max = radiusLimit(layer(selected));
-    el.value = layer(selected)[prop] ?? styleDefaults[prop]; el.nextElementSibling.textContent = el.value + (percentProps.includes(prop) ? '%' : '');
+    if (prop === 'radius') el.max = radiusLimit(editItem());
+    el.value = fieldValue(prop); el.nextElementSibling.textContent = el.value + unit(prop);
   }
-  if ($('#imageCrop')) syncCrop(layer(selected));
+  if ($('#imageCrop')) syncCrop(editItem());
+}
+function turnTo(angle, continuous) {
+  const o = prepareEdit(), box = editBox();
+  if (angle) o.angle = angle; else delete o.angle;
+  // y 是外框顶边，旋转时固定视觉中心；贴近边缘时仍按手环安全区夹紧。
+  if (box && !o.locked) o.y += Math.floor(box.height/2) - Math.floor(decoration(o).height/2);
+  editChanged(continuous); syncPosition();
 }
 $('#properties').oninput = e => {
-  const el = e.target, prop = el.dataset.prop, o = layer(selected);
+  const el = e.target, prop = el.dataset.prop;
+  if (el.id === 'fontRights') { $('#importFont').disabled = !el.checked; return; }
+  if (!prop) return;
+  if (prop === 'angle') { turnTo(+el.value,true); return; }
+  if (prop === 'face' && el.value.startsWith('local:')) { FontBank.choose(el.value.slice(6)); return; }
+  const o = prepareEdit();
   if (prop === 'shape' && o.kind === 'shape') {
     if (el.value === 'line') o.height = 4;
     else if (o.shape === 'line') o.height = 74;
-    o.shape = el.value; changed(); showProperties(); $('#shape-'+o.shape).focus({preventScroll:true}); return;
+    o.shape = el.value; editChanged(); showProperties(); $('#shape-'+o.shape).focus({preventScroll:true}); return;
   }
   if (prop === 'pose' || prop === 'flip') {
     replaceMotion({...o, [prop]:prop === 'flip' ? el.checked : el.value});
     $(`[data-prop="${prop}"]`).focus({preventScroll:true}); return;
   }
   if (prop === 'on' || prop === 'locked') { o[prop] = el.checked; renderLayers(); }
-  else if (prop === 'face' && !el.value) delete o.face;
+  else if (prop === 'face') {
+    delete o.fontId;
+    if (!el.value) delete o.face; else o.face = el.value;
+  }
   else if (prop === 'loop') o.loop = el.value === 'loop';
   else if (prop === 'period') o.period = +el.value;
   else if (prop === 'twelve') o.twelve = el.value === '12';
@@ -934,20 +1002,29 @@ $('#properties').oninput = e => {
     const labels = { clock:'北京时间', date:'日期', week:'教学周', weekday:'星期' };
     if (Object.values(labels).includes(o.text)) o.text = labels[o.source];
   }
-  changed(['text','range','color'].includes(el.type)); syncPosition();
+  editChanged(['text','range','color'].includes(el.type)); syncPosition();
   if (prop === 'text') $(`[data-layer="${selected}"] span`).textContent = layerName(selected);
-  if (['short', 'source', 'on', 'locked'].includes(prop)) {
-    showProperties(); $(`[data-prop="${prop}"]`).focus({preventScroll:true});
+  if (['short', 'source', 'on', 'locked', 'face'].includes(prop)) {
+    showProperties(); $(`[data-prop="${prop}"]`)?.focus({preventScroll:true});
   }
 };
 $('#properties').onclick = e => {
   const effect = e.target.closest('[data-effect]'), align = e.target.closest('[data-align]')?.dataset.align;
-  if (align) {
-    const b = boxes[selected], item = layer(selected);
-    if (!b || item.locked) return;
+  const member = e.target.closest('[data-member]'), turn = e.target.closest('[data-turn]');
+  if (member) {
+    selectLayer(selected,+member.dataset.member);
+    $('#back').focus({preventScroll:true});
+  } else if (turn) {
+    const delta = +turn.dataset.turn, value = (editItem().angle || 0) + delta;
+    turnTo(!delta ? 0 : value > 180 ? value-360 : value < -180 ? value+360 : value, false);
+  } else if (align) {
+    const b = editBox();
+    if (!b || editItem().locked) return;
+    const item = prepareEdit();
     if (align.endsWith('X')) item.x = align === 'centerX' ? W/2 : b[align];
     else item.y = align === 'centerY' ? centerY(b) : b[align];
-    changed(); syncPosition();
+    editChanged(); syncPosition();
+    if (viewZoom.value !== '1') centerView();
   } else if (e.target.closest('#copyDecor')) {
     const item = layer(selected), b = boxes[selected], copy = component(item.kind, item);
     copy.x += copy.x + 12 > (b?.maxX ?? W) ? -12 : 12;
@@ -959,19 +1036,22 @@ $('#properties').onclick = e => {
     $(`[data-effect="${preset}"]`).focus({preventScroll:true});
   } else if (e.target.closest('#loadMotion')) $('#motionFile').click();
   else if (e.target.closest('#loadPerson')) pickPicture('person');
+  else if (e.target.id === 'replaceImage') pickPicture('replace');
+  else if (e.target.id === 'importFont') FontBank.pick();
+  else if (e.target.id === 'removeFont') FontBank.remove(e.target);
   else if (e.target.id === 'animateImage') {
     const item = layer(selected);
-    useStill(item, isCropped(item) ? cropImage({...item,size:Motion.maxSide}) : images.get(item.data));
+    useStill(item, item.angle || isCropped(item) ? decoration({...item,size:Motion.maxSide}) : images.get(item.data));
   }
   else if (e.target.id === 'resetCrop') {
-    const item = layer(selected);
+    const item = prepareEdit();
     for (const key of ['crop','zoom','panX','panY']) delete item[key];
-    changed(); showProperties(); $('#resetCrop').focus({preventScroll:true});
+    editChanged(); showProperties(); $('#resetCrop').focus({preventScroll:true});
   } else if (e.target.id === 'ungroup') ungroup();
   else if (e.target.id === 'splitPose') splitPose(layer(selected));
   else if (e.target.id === 'badgeImage') pickPicture('icon');
   else if (e.target.id === 'clearBadgeImage') {
-    layer(selected).data = ''; pruneImages(); changed(); showProperties();
+    prepareEdit().data = ''; pruneImages(); editChanged(); showProperties();
   } else if (e.target.id === 'delDecor') {
     state.design.decor.splice(Number(selected.slice(6)), 1); pruneImages(); selected = '';
     refresh(); persist();
@@ -991,18 +1071,54 @@ $('#resetLayout').onclick = () => {
 };
 
 const handles = $('#handles');
+// 视窗缩放独立于工程和背景取景，画布本身始终为 336 × 480。
+const stageView = $('#stageView'), panMode = $('#panMode'), viewZoom = $('#viewZoom');
+function centerView() {
+  const box = $('#widgets').hidden ? null : editBox();
+  const screen = handles.getBoundingClientRect(), view = stageView.getBoundingClientRect();
+  const x = box ? (box.x + box.width/2) / W : .5, y = box ? (box.y + box.height/2) / H : .5;
+  stageView.scrollLeft += screen.left + x*screen.width - view.left - stageView.clientWidth/2;
+  stageView.scrollTop += screen.top + y*screen.height - view.top - stageView.clientHeight/2;
+}
+function setPan(on) {
+  stageView.classList.toggle('panning',on); handles.inert = on;
+  panMode.setAttribute('aria-pressed',on);
+  $('#viewHint').textContent = on ? '拖动画布，再点平移恢复编辑' : '点按编辑，拖动或用方向键移动';
+}
+panMode.onclick = () => setPan(!stageView.classList.contains('panning'));
+viewZoom.onchange = () => {
+  const zoomed = viewZoom.value !== '1';
+  $('.stage').classList.toggle('zoomed',zoomed);
+  stageView.style.setProperty('--mag',viewZoom.value); panMode.hidden = !zoomed;
+  setPan(false); centerView();
+};
+let panStart;
+stageView.onpointerdown = e => {
+  if (e.pointerType !== 'mouse' || e.button || viewZoom.value === '1' || e.target.closest('.handle')) return;
+  panStart = {x:stageView.scrollLeft+e.clientX,y:stageView.scrollTop+e.clientY,id:e.pointerId};
+  stageView.classList.add('grabbing'); stageView.setPointerCapture(e.pointerId);
+};
+stageView.onpointermove = e => {
+  if (e.pointerId !== panStart?.id) return;
+  stageView.scrollLeft = panStart.x-e.clientX; stageView.scrollTop = panStart.y-e.clientY;
+};
+stageView.onlostpointercapture = e => {
+  if (e.pointerId === panStart?.id) { panStart = null; stageView.classList.remove('grabbing'); }
+};
 handles.onpointerdown = e => {
   if (e.button !== 0 || !e.isPrimary || !e.target.dataset.key) return;
   const key = e.target.dataset.key, item = layer(key), rect = handles.getBoundingClientRect();
   if (item.locked) return;
-  drag = { id: e.pointerId, key, x: item.x, y: item.y, startX: e.clientX, startY: e.clientY, rect };
+  const child = memberIndex >= 0 && key === selected;
+  drag = { id: e.pointerId, key, x:child ? fieldValue('x') : item.x, y:child ? fieldValue('y') : item.y,
+    startX: e.clientX, startY: e.clientY, rect };
   e.target.setPointerCapture(e.pointerId);
-  selectLayer(key);
+  if (!child) selectLayer(key);
 };
 handles.onpointermove = e => {
-  if (!drag || drag.id !== e.pointerId) return;
-  const item = layer(drag.key), b = boxes[drag.key];
-  if (!b || item.locked) return;
+  if (!drag || drag.id !== e.pointerId || selected !== drag.key) return;
+  const b = editBox();
+  if (!b || editItem().locked) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 2) return;
   drag.moved = true;
   const x = Math.round(drag.x + (e.clientX - drag.startX) * W / drag.rect.width);
@@ -1010,15 +1126,16 @@ handles.onpointermove = e => {
   // 仅拖动吸附，滑杆和方向键仍可精调到中心旁的任意一像素。
   const snapX = Math.abs(x - W/2) <= 5, snapY = Math.abs(y - centerY(b)) <= 5;
   handles.classList.toggle('snapX', snapX); handles.classList.toggle('snapY', snapY);
+  const item = prepareEdit();
   item.x = snapX ? W/2 : x; item.y = snapY ? centerY(b) : y;
+  if (memberIndex >= 0) anchorGroup(layer(selected));
   draw(); syncPosition();
 };
 handles.onlostpointercapture = e => {
   if (!drag || e.pointerId !== drag.id) return;
   handles.classList.remove('snapX', 'snapY');
   const { key, x, y } = drag; drag = null;
-  const item = layer(key);
-  if (!item || (item.x === x && item.y === y)) return;
+  if (selected !== key || !editItem() || (fieldValue('x') === x && fieldValue('y') === y)) return;
   persist(); $('#moved').textContent = `${layerName(key)}位置已更新`;
 };
 handles.onclick = e => { if (e.target.dataset.key && ($('#widgets').hidden || selected !== e.target.dataset.key)) selectLayer(e.target.dataset.key); };
@@ -1029,8 +1146,8 @@ handles.onkeydown = e => {
   e.preventDefault();
   if (layer(key).locked) return;
   if (selected !== key || $('#widgets').hidden) selectLayer(key);
-  const item = layer(key);
-  item.x += delta[0]; item.y += delta[1]; changed(true); syncPosition();
+  const item = prepareEdit();
+  item.x += delta[0]; item.y += delta[1]; editChanged(true); syncPosition();
   $('#moved').textContent = `${layerName(key)}已移动`;
 };
 handles.onkeyup = e => { if (saveTimer && e.key.startsWith('Arrow')) persist(); };
@@ -1133,6 +1250,8 @@ function component(key, item, share = false) {
     motion: ['x','y', ...Object.keys(Motion.create())],
   }[key];
   if (lettering.includes(key) && key !== 'clock') keys.push('face');
+  if (lettering.includes(key)) keys.push('fontId');
+  if (rotatable.includes(key)) keys.push('angle');
   if (key !== 'cards') keys.push('opacity');
   const copy = {};
   for (const field of keys) if (item[field] !== undefined) copy[field] = item[field];
@@ -1155,12 +1274,15 @@ async function insertPart({kind, component:raw}) {
   const item = component(kind,raw), design = defaults();
   if (builtins[kind]) {
     design[kind] = item; checkDesign(design);
+    const owner = state; await FontBank.prepare(design);
+    if (owner !== state) throw new Error('工程已切换，请重新选择组件');
     const current = state.design[kind];
     if (current.locked) Object.assign(item, { x:current.x, y:current.y, locked:true });
     state.design[kind] = { ...item, on:true }; changed(); selectLayer(kind);
   } else {
     item.kind = kind; design.decor = [item]; checkDesign(design);
     const owner = state, loaded = await decodeImages(imageSources(item));
+    await FontBank.prepare(design);
     if (state !== owner) throw new Error('工程已切换，请重新选择组件');
     if (decorCount(state.design.decor) + members(item).length > MAX_DECOR) throw new Error('最多添加 6 个自制组件，组合按成员数计算');
     if (kind === 'motion' && state.design.decor.some(o => o.kind === 'motion')) throw new Error('每张表盘只能添加一个动图贴纸，请先移除原动图');
@@ -1242,13 +1364,15 @@ $('#gen').onclick = async () => {
   finally { $('#gen').disabled = false; $('#genText').textContent = '生成表盘'; }
 };
 async function start() {
+  document.body.inert = true;
   try {
+    await FontBank.init();
     const saved = localStorage.getItem(STORAGE) || localStorage.getItem('kebiao-face-v1');
     if (saved) { await restore(saved); $('#status').textContent = '已恢复本机草稿'; }
   } catch (err) {
     blockedSave = true;
     warning(`本机草稿无法读取，未覆盖原数据。请用「保存工程」备份。${err.message}`);
-  }
+  } finally { document.body.inert = false; }
   refresh(); checkpoint(JSON.stringify(state));
   window.addEventListener('pagehide', () => { if (saveTimer) persist(); });
   document.addEventListener('visibilitychange', () => {

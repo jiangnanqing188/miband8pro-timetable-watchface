@@ -98,7 +98,8 @@ try {
         await page.waitForTimeout(30);
         await touch('touchMove',{x:start.x+(end.x-start.x)*i/5,y:start.y+(end.y-start.y)*i/5});
       }
-      await page.waitForTimeout(30);
+      // 到达目标后停稳再抬手，避免合成的快速甩动吞掉后续「撤销」的 click。
+      await page.waitForTimeout(125);
       await touch('touchEnd');
       await cdp.detach();
     } else {

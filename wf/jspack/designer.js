@@ -4,7 +4,10 @@ const FONT = 'Arial,"Noto Sans SC","PingFang SC","Noto Sans CJK SC","WenQuanYi M
 const FACES = {bold:'粗体', light:'常规', serif:'衬线', mono:'等宽'};
 const SHAPES = {rect:'矩形', round:'圆角矩形', ellipse:'椭圆', line:'线条'};
 const CROPS = {original:'原比例', square:'正方形', circle:'圆形', portrait:'竖版 3:4', landscape:'横版 4:3'};
+const rotatable = ['text','image','shape'];
+const localFonts = new Map();
 function fontFor(style, size, weight) {
+  if (localFonts.has(style.fontId)) return `400 ${size}px studio_${style.fontId},${FONT}`;
   const family = style.face === 'serif' ? 'Georgia, serif' : style.face === 'mono' ? 'monospace' : FONT;
   const bold = style.face === 'light' ? 400 : style.face === 'bold' ? 700 : weight;
   return `${bold} ${size}px ${family}`;
@@ -49,7 +52,8 @@ function canvasToBytes(c) {
 // 每组图元共用基线和固定字格，避免数字每分钟跳位、冒号顶到上边。
 let lastStyle, lastGlyphs;
 function glyphsFor({clock, date, week}, badges) {
-  const key = [date.short, ...badges.map(o => o.source), ...[clock,date,week,...badges].map(o => [o.on,o.size,o.color,o.face,o.opacity])].join('|');
+  const key = [date.short, ...badges.map(o => o.source), ...[clock,date,week,...badges].map(o =>
+    [o.on,o.size,o.color,o.face,o.opacity,localFonts.has(o.fontId) ? o.fontId : ''])].join('|');
   if (key === lastStyle) return lastGlyphs;
   const glyphs = {};
   function add(k, ch, em, style, weight = 500) {
@@ -174,6 +178,19 @@ function cropImage(item) {
   return c;
 }
 function decoration(layer) {
+  if (!layer.angle) return flatDecoration(layer);
+  // 在手环像素空间旋转，预览、组合、缩略图和每帧导出使用同一块透明画布。
+  const src = flatDecoration(layer), rad = layer.angle * Math.PI/180;
+  const sin = Math.abs(Math.sin(rad)), cos = Math.abs(Math.cos(rad));
+  const w = src.width*cos + src.height*sin, h = src.width*sin + src.height*cos;
+  const scale = Math.min(1,(W-16)/w,(H-24)/h);
+  // 消除正交角浮点余差，避免 90° 时多出一列透明像素。
+  const c = canvas(Math.ceil(w*scale-1e-8),Math.ceil(h*scale-1e-8)), x = ctxOf(c);
+  x.translate(c.width/2,c.height/2); x.rotate(rad); x.scale(scale,scale);
+  x.drawImage(src,-src.width/2,-src.height/2);
+  return c;
+}
+function flatDecoration(layer) {
   if (layer.kind === 'image') return cropImage(layer);
   if (layer.kind === 'shape') {
     const c = canvas(layer.size,layer.height), x = ctxOf(c), w = c.width, h = c.height;
@@ -218,7 +235,7 @@ function paintArt(ctx, art, dx, dy, badges) {
   ctx.save();
   for (const {part,canvas,left,top,value} of art.layers) {
     ctx.globalAlpha = alpha(part); ctx.drawImage(canvas,left+dx,top+dy);
-    if (value && badges) badges.push({ source:part.source, color:part.color, face:part.face, opacity:part.opacity,
+    if (value && badges) badges.push({ source:part.source, color:part.color, face:part.face, fontId:part.fontId, opacity:part.opacity,
       size:value.size, x:left+dx+value.x, y:top+dy+value.y });
   }
   ctx.restore();
@@ -258,7 +275,11 @@ function compose(cfg, { date: now, hour, minute } = beijingNow()) {
       return;
     }
     const art = measureArt(item), b = place('custom' + i, item, art.width, art.height, art.width, art.height, art.rightInset);
-    paintArt(back, art, b.x-art.left, b.y-art.top, badges);
+    const dx = b.x-art.left, dy = b.y-art.top;
+    if (item.kind === 'group') b.members = art.layers.map(({left,top,canvas:{width,height}}) => ({
+      x:left+dx, y:top+dy, width, height, minX:8+Math.ceil(width/2), maxX:W-8-Math.ceil(width/2), minY:12, maxY:H-12-height,
+    }));
+    paintArt(back, art, dx, dy, badges);
   });
   if (moving) {
     const item = d.bg.wall, cache = [bg];
@@ -335,8 +356,13 @@ function validateActive(cfg) {
   else if (week.on || decor.some(o => o.on !== false && usesWeek(o))) Timetable.validateStart(cfg.semesterStart);
 }
 
+function missingFont(d) {
+  return [d.clock,d.date,d.week,...d.decor.filter(o => o.on !== false).flatMap(members)]
+    .some(o => o.on !== false && o.fontId && !localFonts.has(o.fontId));
+}
 function buildFace(cfg) {
   validateActive(cfg);
+  if (missingFont(cfg.design)) throw new Error('缺少本机字体，请重新导入同一字体或改用内置字体');
   const { preview, bg, layout, glyphs, colors, badges, motion, wall } = compose(cfg);
   const widths = {}, resources = [];
   function addPNG(name, img) { resources.push({ name: `lua/${name}.png`, bytes: canvasToBytes(img) }); }
