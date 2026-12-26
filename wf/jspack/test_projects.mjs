@@ -271,6 +271,8 @@ async function testConflict() {
   await b.click('#openProjects'); await b.getByRole('button',{name:'管理 青山'}).click();
   await b.click('#deleteProject'); await b.click('#confirmDelete');
   await b.getByRole('button',{name:'管理 青山'}).waitFor({state:'detached'});
+  await a.click('#openProjects'); await a.getByText(/已保存版本已更改或删除/).waitFor();
+  await a.click('#galleryClose'); assert.notEqual(await a.textContent('#status'),'作品已保存');
   await b.click('#galleryClose'); await b.click('#saveProject');
   assert(await b.isHidden('#saveAsCopy'), '删除当前作品后只能新建，不能再更新已删记录');
   await b.keyboard.press('Escape'); await b.reload(); await b.waitForSelector('[data-bg=mist][aria-pressed=true]');
@@ -311,6 +313,7 @@ async function testBridge() {
     };
   });
   await p.goto(url); await p.tap('[data-bg=moon]'); await p.waitForSelector('#warning');
+  assert.equal(await p.textContent('#workState'),'草稿未暂存');
   await p.tap('#drawBg'); await p.waitForFunction(() => window.KebiaoApp.open);
   await p.tap('#paintCanvas'); await p.evaluate(() => Projects.back());
   await p.waitForFunction(() => !window.KebiaoApp.open);
@@ -318,6 +321,7 @@ async function testBridge() {
   assert.equal(await p.getAttribute('[data-bg=moon]','aria-pressed'),'true');
   await p.tap('#saveProject'); await p.fill('#faceName','月光'); await p.tap('#confirmSave');
   await p.waitForFunction(() => window.KebiaoApp.meta?.name === '月光' && !window.KebiaoApp.open);
+  assert.equal(await p.textContent('#workState'),'作品已保存');
   await p.tap('[data-bg=mist]'); await p.tap('#openProjects');
   assert.match(await p.textContent('#galleryStatus'), /部分作品信息无法读取/);
   assert.equal(await p.textContent('#projectCount'),'1');

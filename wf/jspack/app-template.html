@@ -71,7 +71,7 @@ input[type=color]{width:44px;padding:3px;border-radius:9px;vertical-align:middle
 @media(max-width:355px){.layer .orderableLabel svg,.alignTools svg{display:none}.layerTitle #copyDecor svg{display:none}}
 #properties .field,.course,.trio,.period,.pane details,.pane p.muted{margin-top:12px}#properties .flex,.course .pair{margin-top:8px}.course{border-top:1px solid var(--line);padding:10px 0}.course .pair{grid-template-columns:1.25fr 1fr}.course button,.period button{min-height:40px}.trio{gap:8px}.period{display:grid;grid-template-columns:26px 1fr 1fr 36px;align-items:center;gap:7px;font-size:.85rem}
 summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addCourse{width:100%;margin-top:16px;color:var(--blue)}.course-name{font-size:.87rem;font-weight:600}
-#msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:14px 20px;border-radius:12px;box-shadow:0 5px 24px #0a173229;background:#1c2942;color:white;font-size:.9rem;width:max-content;max-width:92%;z-index:5;pointer-events:none}#msg:empty{display:none}#msg.error{background:#982637}
+#msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:14px 20px;border-radius:12px;box-shadow:0 5px 24px #0a173229;background:#1c2942;color:white;font-size:.9rem;width:max-content;max-width:92%;overflow-wrap:anywhere;z-index:5;pointer-events:none}#msg:empty{display:none}#msg.error{background:#982637}
 #warning{color:var(--red);font-size:.85rem;padding:12px 20px 0}.foot{margin-top:16px;color:var(--muted);font-size:.84rem}.foot summary{padding:4px 0;font-weight:500}.foot p{margin-top:6px}
 @media(max-width:1020px){.shell{width:calc(100% - 40px)}main.shell{gap:18px;grid-template-columns:1fr 408px}.pane{padding:20px}.status{display:none}.watch{--fit:min(67%,292px)}.live,.reset{top:12px}.live{left:12px}.reset{right:12px}.res{bottom:12px;right:12px}}
 @media(max-width:800px){
@@ -86,10 +86,14 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #catalog>.line{margin-bottom:15px;flex-wrap:wrap;row-gap:3px}.tools{margin-top:10px}.tools #addBadge{background:var(--tint);color:var(--blue);border-color:#cbd8ff}
 #inspector>.line{margin-block:-6px}#inspector #properties{margin-top:14px}#back,#exportPart,#exportBg{color:var(--blue);padding-inline:0}#photoTools{margin:8px 0 0}#exportBg{margin-top:7px;min-height:34px;font-size:.85rem}
 #properties .pair button{min-width:0}#properties h3{font-size:1.05rem}#properties .line{margin-bottom:8px}.field select{max-width:100%}
+/* 小屏也要能边看边调。视口被软键盘压得过矮时，仍允许预览滚出屏幕。 */
+@media(max-width:800px) and (min-height:560px){
+ html{--stage-h:clamp(190px,35vh,240px);scroll-padding-top:calc(var(--stage-h) + 74px)}
+ .viewer{position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px;margin:-6px 0 8px}
+ .stage{height:var(--stage-h)}.watch{--fit:calc(var(--stage-h) * .65)}.hint{margin-top:6px}
+}
 @media(max-width:800px) and (min-height:680px){
- .viewer{position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px;margin-top:-6px}
- .stage{height:clamp(268px,37vh,380px);height:clamp(268px,37dvh,380px)}.watch{--fit:clamp(156px,21vh,223px)}.hint{margin-top:6px}
- html{scroll-padding-top:calc(37vh + 58px);scroll-padding-top:calc(37dvh + 58px)}
+ html{--stage-h:clamp(268px,37vh,380px)}.watch{--fit:clamp(156px,21vh,223px)}
 }
 @media(max-width:370px){.pair svg{width:15px}.tools{grid-template-columns:1.15fr 1fr}.tools button{gap:3px}}
 .hint button{padding:0;min-height:36px;width:40px;color:#364766}.hint svg{width:24px;height:24px}.hint span{margin-left:5px}.hint button:disabled{opacity:.5;cursor:default}
@@ -100,7 +104,6 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
  #templateList .tile span{display:block;position:static;background:none;color:var(--ink);padding:6px 2px}
 }
 @media(max-width:800px){.hint button{min-height:32px;width:36px}.hint{font-size:.73rem}.hint span{margin-left:1px}.hint svg{width:22px;height:22px}#msg{font-size:.84rem;padding:10px 14px}}
-@media(max-width:800px) and (min-height:680px){html{scroll-padding-top:calc(37dvh + 66px)}.viewer{margin-bottom:8px}}
 #addMotion{margin-top:10px;padding:9px 13px 9px 9px;width:100%;justify-content:start;gap:12px;text-align:left;white-space:normal}
 #addMotion canvas{width:56px;border-radius:7px;background:linear-gradient(140deg,#10193e,#42417a)}#addMotion small{display:block;margin-top:2px}#addMotion svg{margin-left:auto;color:var(--blue)}
 #motionChoices{gap:10px;margin:14px 0}.effect{padding:0;display:grid;gap:0;grid-template-columns:minmax(0,1fr);overflow:hidden;border-radius:12px;font-size:.84rem}
@@ -144,8 +147,9 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 @media(max-width:500px){.quickAdd button,.editHeader button{font-size:.82rem;gap:4px}.shapePicker{gap:5px}.shapePicker label{font-size:.77rem}.editHeader{gap:10px}}
 @media(max-width:355px){.quickAdd button svg{display:none}.editHeader button{font-size:.77rem}.quickAdd{gap:5px}.cropTools{padding-inline:8px}}
 @supports(height:1dvh){
- @media(max-width:800px){.watch{--fit:clamp(170px,24dvh,243px)}}
- @media(max-width:800px) and (min-height:680px){.watch{--fit:clamp(156px,21dvh,223px)}}
+ @media(max-width:800px) and (max-height:559px){.watch{--fit:clamp(170px,24dvh,243px)}}
+ @media(max-width:800px) and (min-height:560px){html{--stage-h:clamp(190px,35dvh,240px)}}
+ @media(max-width:800px) and (min-height:680px){html{--stage-h:clamp(268px,37dvh,380px)}.watch{--fit:clamp(156px,21dvh,223px)}}
 }
 #stageView{display:flex;position:absolute;inset:0;overflow:hidden;overflow:clip}
 .stage.zoomed #stageView{overflow:auto;overscroll-behavior:contain;cursor:grab}
@@ -154,10 +158,9 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #stageView.panning #handles{pointer-events:none}#stageView.grabbing{cursor:grabbing;user-select:none}
 .hint select{width:auto;min-height:36px;padding:3px 6px;font-size:.85rem;color:#364766}.hint #panMode{width:auto;padding:0 10px;font-size:.82rem}
 #panMode[aria-pressed=true]{background:var(--tint);color:var(--blue);border-color:var(--blue)}
-@media(max-width:1040px){.hint span{display:none}}
+@media(max-width:1100px){.hint span{display:none}}
 @media(max-width:800px),(any-pointer:coarse){.hint{gap:5px}.hint button,.hint select{min-width:44px;min-height:44px}.hint button{width:44px}}
 @media(max-width:420px){.hint #playMotion{width:44px;font-size:0;gap:0;padding:0}.hint #panMode{padding:0 5px}}
-@media(max-width:800px) and (min-height:680px){html{scroll-padding-top:calc(clamp(268px,37dvh,380px) + 74px)}}
 .angleTools{display:flex;gap:6px;margin-bottom:10px}.angleTools button,#replaceImage{min-height:44px;padding:0 7px;font-size:.84rem;flex:1;color:var(--blue)}
 #replaceImage{width:100%;margin:0 0 12px}.memberButtons{display:grid;gap:6px;margin:10px 0 14px}
 .memberButtons button{justify-content:space-between;font-size:.88rem;min-height:44px;background:var(--soft);border:0}
@@ -176,6 +179,9 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 .model{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:12em}.actions{flex:none}
 #openProjects,#saveProject{color:var(--blue)}#saveProject{background:var(--tint);border-color:#d4dfff}
 #saveProject.modified::after{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+#workState{display:none;min-width:5em;text-align:center;white-space:nowrap;color:#475573;font-size:.78rem}
+@media(max-width:1100px){#workState{display:block;margin-left:4px}}
+@media(max-width:380px),(min-width:801px) and (max-width:920px){#panMode:not([hidden])~#playMotion:not([hidden])~#workState{display:none}}
 @media(max-width:1100px){.actions{gap:6px}.actions button:not(.primary){padding-inline:10px}.status{display:none}}
 @media(max-width:920px){.actions .fileAction:not(.primary){font-size:0;gap:0;padding:0;min-width:44px}}
 @media(max-width:800px){
@@ -302,7 +308,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
 <header><div class="shell head">
   <div class="brand"><svg class="logo" aria-hidden="true"><use href="#watch"/></svg><div class="brandText"><h1>表盘工坊</h1><span class="model">小米手环 8 Pro</span></div></div>
   <div class="actions">
-    <span class="status"><svg aria-hidden="true"><use href="#check"/></svg><span id="status">仅在本机处理</span></span>
+    <span class="status"><svg aria-hidden="true" hidden><use href="#check"/></svg><span id="status">仅在本机处理</span></span>
     <button id="openProjects" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#galleryIcon"/></svg>我的表盘</button>
     <button class="fileAction" id="importCfg" aria-label="导入工程" title="导入工程或旧课表"><svg aria-hidden="true"><use href="#open"/></svg>导入工程</button>
     <button class="fileAction" id="exportCfg" aria-label="导出工程" title="导出工程到 JSON 文件"><svg aria-hidden="true"><use href="#download"/></svg>导出工程</button>
@@ -330,6 +336,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
       <button id="panMode" aria-pressed="false" hidden title="平移画布，不移动组件">平移</button>
       <button id="playMotion" hidden></button>
       <span id="viewHint">点按编辑，拖动或用方向键移动</span>
+      <small id="workState"></small>
     </div>
   </section>
   <div>

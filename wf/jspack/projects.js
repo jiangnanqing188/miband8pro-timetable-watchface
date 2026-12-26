@@ -4,7 +4,6 @@ const Projects = (() => {
   const manage = $('#projectManage'), remove = $('#projectDelete'), guard = $('#projectGuard');
   const conflict = '作品已更改或删除，请重新打开「我的表盘」，或另存为副本。';
   const unavailable = '无法访问我的表盘，请检查本机存储，或用「导出工程」备份。';
-  const maxBytes = 8 * 1024 * 1024;
   let current, savedRaw, editing, asCopy;
 
   const batch = $('#batchDialog');
@@ -29,7 +28,7 @@ const Projects = (() => {
   }
   function checkSize(raw) {
     if (!raw || typeof raw !== 'string') throw new Error('作品内容缺失，未替换当前表盘。');
-    if (raw.length > maxBytes || new TextEncoder().encode(raw).length > maxBytes) throw new Error('工程不能超过 8 MB，请先减少图片或动图帧。');
+    if (raw.length > PROJECT_BYTES || new TextEncoder().encode(raw).length > PROJECT_BYTES) throw new Error('工程不能超过 8 MiB，请先减少图片或动图帧。');
   }
 
   // 浏览器列表只取摘要。查版本和写入在同一事务中，另一标签页的旧草稿不能覆盖新版。
@@ -113,6 +112,13 @@ const Projects = (() => {
     $('#saveProject').classList.toggle('modified', dirty);
     $('#saveProject').setAttribute('aria-label', dirty ? '保存，有修改尚未保存' : '保存');
     $('#saveProject').title = dirty ? '有修改尚未存入我的表盘' : '保存到我的表盘';
+    // 手动保存与草稿分开：草稿空间不足并不意味着已写入的命名作品丢失。
+    const saved = current && !dirty;
+    const label = saved ? '作品已保存' : !$('#warning').hidden ? '草稿未暂存' :
+      saveTimer ? '修改未保存' : dirty ? '仅存草稿' : '';
+    $('#status').textContent = label || '仅在本机处理';
+    $('.status svg').toggleAttribute('hidden', !saved);
+    $('#workState').textContent = label || '本机编辑';
   }
   function draft(raw) {
     // 绑定与草稿一次写入，避免配额不足时将旧画面关联到新作品。
@@ -194,7 +200,7 @@ const Projects = (() => {
       const raw = JSON.stringify(state);
       current = await write(ref, $('#faceName').value.trim(), thumbnail(), raw);
       savedRaw = raw; persist(); save.close('saved');
-      tell(`已保存到我的表盘：${current.name}`);
+      tell('已保存到「我的表盘」');
     });
   };
   $('#saveProject').onclick = saveCurrent;
@@ -280,6 +286,7 @@ const Projects = (() => {
     try {
       const {items:valid, skipped} = await savedItems();
       if (current && !valid.some(item => item.id === current.id && item.rev === current.rev)) {
+        savedRaw = null; mark(true);
         $('#draftInfo').textContent = '已保存版本已更改或删除，可另存副本';
       }
       $('#projectCount').textContent = valid.length;

@@ -3,6 +3,7 @@ const $ = selector => document.querySelector(selector);
 const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[ch]));
 const STORAGE = 'kebiao-studio-v1';
+const PROJECT_BYTES = 8 * 1024 * 1024, PART_BYTES = 2 * 1024 * 1024;
 const builtins = { clock: ['时间', 'clockIcon'], date: ['日期', 'calendar'], week: ['教学周', 'calendar'], cards: ['课表', 'layersIcon'] };
 const sizes = { clock: [34, 112], date: [16, 34], week: [16, 36], text: [14, 60], image: [28, 300], badge: [150, 300], motion: [28, Motion.maxSide], shape:[8,320] };
 const lettering = ['clock','date','week','text','badge'];
@@ -55,7 +56,7 @@ async function travel(from, to) {
     else if (snapshot.ids.includes(id)) selected = 'custom' + snapshot.ids.indexOf(id);
     const group = layer(selected);
     if (group?.kind === 'group' && !group.locked && group.on !== false && group.parts[previousMember]) memberIndex = previousMember;
-    refresh(); persist(); $('#msg').textContent = '';
+    refresh(); persist(); dismissMessage();
     if (viewZoom.value !== '1') centerView();
   } catch (err) { tell(err.message, true); }
   finally { document.body.inert = false; }
@@ -66,31 +67,37 @@ function tell(message, error = false) {
   clearTimeout(messageTimer);
   $('#msg').classList.toggle('error', error);
   $('#msg').textContent = message;
-  messageTimer = setTimeout(() => { $('#msg').textContent = ''; }, error ? 7500 : 5200);
+  messageTimer = setTimeout(dismissMessage, error ? 7500 : 5200);
+}
+function dismissMessage() {
+  clearTimeout(messageTimer);
+  $('#msg').textContent = '';
 }
 function warning(message) {
   $('#warning').hidden = !message;
   $('#warning').textContent = message;
-  $('#status').textContent = message ? '草稿未暂存' : '草稿已暂存';
 }
 function validDraft() {
   try { Timetable.validate(state); }
   catch (e) {
-    invalidEdit = true; historyButtons(); Projects.mark(true);
-    warning(e.message + '。已保留上一次有效草稿。'); return false;
+    invalidEdit = true; historyButtons();
+    warning(e.message + '。已保留上一次有效草稿。'); Projects.mark(true); return false;
   }
   invalidEdit = false;
   return true;
 }
 function persist() {
+  const pending = !!saveTimer;
   clearTimeout(saveTimer); saveTimer = null;
   if (!validDraft()) return;
   const raw = JSON.stringify(state);
+  if (!pending && raw !== latest?.raw) dismissMessage();
   checkpoint(raw); historyButtons();
+  if (!blockedSave) {
+    try { localStorage.setItem(STORAGE, Projects.draft(raw)); warning(''); }
+    catch { warning('草稿未能暂存。已保存的作品可从「我的表盘」打开；新修改请点「保存」或「导出工程」。'); }
+  }
   Projects.mark();
-  if (blockedSave) return;
-  try { localStorage.setItem(STORAGE, Projects.draft(raw)); warning(''); }
-  catch { warning('草稿未能暂存。已保存的作品可从「我的表盘」打开；新修改请点「保存」或「导出工程」。'); }
 }
 // 离开输入框时先记下这一笔，否则紧接着删除组件或切换模板会合并进同一次撤销。
 document.addEventListener('change', () => { if (saveTimer) persist(); });
@@ -187,8 +194,15 @@ function loadImage(src) {
     img.src = src;
   });
 }
+function parseFileJSON(raw) {
+  try { return JSON.parse(raw); }
+  catch { throw new Error('文件不是有效的 JSON，请检查是否选错文件或重新导出。'); }
+}
 async function readDesign(raw) {
-  const o = JSON.parse(raw);
+  const o = parseFileJSON(raw);
+  if (o?.format === 'kebiao-studio-backup') throw new Error('这是作品备份，请到「我的表盘 → 恢复备份」打开。');
+  if (o?.kind === 'wall') throw new Error('这是动态背景，请到「背景 → 动态背景 → 导入背景包」打开。');
+  if (o?.kind && o.component) throw new Error('这是表盘组件，请到「组件 → 导入组件」打开。');
   if (!o || !Array.isArray(o.courses)) throw new Error('请选择表盘工程或原版课表 JSON');
   Timetable.validate(o);
   const cfg = { semesterStart: o.semesterStart, periods: o.periods, courses: o.courses,
@@ -350,6 +364,8 @@ function draw() {
   if ($('#groupTools').open && !selected) showGroupSelection();
 }
 function changed(continuous = false) {
+  // 连续输入时草稿稍后才写入，不能让刚才的「已保存」提示继续盖在新修改上。
+  dismissMessage();
   draw();
   // 只延迟写草稿，错误提示在输入时就更新。等到失焦才收起提示会让下一次点击落空。
   if (!continuous || invalidEdit) { persist(); return; }
@@ -478,8 +494,8 @@ $('#wallPackage').onchange = async e => {
   e.target.value = '';
   if (!file) return;
   try {
-    if (file.size > 2*1024*1024) throw new Error('背景包不能大于 2 MB');
-    const data = JSON.parse(await file.text());
+    if (file.size > PART_BYTES) throw new Error('背景包不能大于 2 MiB');
+    const data = parseFileJSON(await file.text());
     if (data?.kind !== 'wall' || !Number.isInteger(data.dim) || data.dim < 0 || data.dim > 85) throw new Error('请选择工坊保存的动态背景 JSON');
     const wall = wallFields(data.wall), loaded = await decodeImages(wall.frames);
     checkWallSize(wall.frames,loaded);
@@ -1263,9 +1279,12 @@ handles.onpointerdown = e => {
   if (sizing || e.button !== 0 || !e.isPrimary || !e.target.dataset.key) return;
   const key = e.target.dataset.key, item = layer(key), rect = handles.getBoundingClientRect();
   if (item.locked) return;
+  if (saveTimer) persist();
   const child = memberIndex >= 0 && key === selected;
   drag = { id: e.pointerId, key, x:child ? fieldValue('x') : item.x, y:child ? fieldValue('y') : item.y,
-    startX: e.clientX, startY: e.clientY, rect };
+    startX: e.clientX, startY: e.clientY, rect,
+    // 拖组内成员时会改写其他成员的参考坐标，取消必须整组恢复。
+    before:(child ? [item,...item.parts] : [item]).map(o => [o,o.x,o.y]) };
   e.target.setPointerCapture(e.pointerId);
   if (!child) selectLayer(key);
 };
@@ -1273,7 +1292,7 @@ handles.onpointermove = e => {
   if (!drag || drag.id !== e.pointerId || selected !== drag.key) return;
   const b = editBox();
   if (!b || editItem().locked) return;
-  if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 2) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < (e.pointerType === 'touch' ? 5 : 2)) return;
   drag.moved = true;
   const x = Math.round(drag.x + (e.clientX - drag.startX) * W / drag.rect.width);
   const y = Math.round(drag.y + (e.clientY - drag.startY) * H / drag.rect.height);
@@ -1285,13 +1304,18 @@ handles.onpointermove = e => {
   if (memberIndex >= 0) anchorGroup(layer(selected));
   draw(); syncPosition();
 };
-handles.onlostpointercapture = e => {
+function endMove(e) {
   if (!drag || e.pointerId !== drag.id) return;
   handles.classList.remove('snapX', 'snapY');
-  const { key, x, y } = drag; drag = null;
-  if (selected !== key || !editItem() || (fieldValue('x') === x && fieldValue('y') === y)) return;
+  const { key, x, y, moved, before } = drag; drag = null;
+  if (!moved || selected !== key || !editItem()) return;
+  if (e.type !== 'pointerup' || (fieldValue('x') === x && fieldValue('y') === y)) {
+    for (const [item,left,top] of before) { item.x = left; item.y = top; }
+    draw(); syncPosition(); return;
+  }
   persist(); $('#moved').textContent = `${layerName(key)}位置已更新`;
-};
+}
+handles.onpointerup = handles.onpointercancel = handles.onlostpointercapture = endMove;
 handles.onclick = e => { if (e.target.dataset.key && ($('#widgets').hidden || selected !== e.target.dataset.key)) selectLayer(e.target.dataset.key); };
 handles.onkeydown = e => {
   const key = e.target.dataset.key;
@@ -1351,7 +1375,7 @@ grip.onpointermove = e => {
   const s = sizing;
   if (e.pointerId !== s?.id || grip.hidden || s.item !== editItem()) return;
   const x = e.clientX-s.clientX, y = e.clientY-s.clientY;
-  if (!sized && Math.hypot(x,y) < 3) return;
+  if (!sized && Math.hypot(x,y) < (e.pointerType === 'touch' ? 5 : 3)) return;
   sized = true;
   // 组件用上沿中点定位。把手势投影到从锚点到右下角的对角线，旋转后同样按可见外框操作。
   const ratio = (x*W/s.rect.width*s.dx + y*H/s.rect.height*s.dy) / (s.dx*s.dx+s.dy*s.dy);
@@ -1467,8 +1491,16 @@ function download(bytes, filename, mime) {
   return `已发起下载：${filename}`;
 }
 function saveJSON(obj, name) {
-  const bytes = new TextEncoder().encode(JSON.stringify(obj, null, 2));
-  tell(download(bytes, name, 'application/json'));
+  const limit = obj.design || obj.kind === 'group' ? PROJECT_BYTES : PART_BYTES;
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(JSON.stringify(obj, null, 2));
+  // 不让缩进把本来能打开的工程挤过上限；超限时仍可抢救原始数据，但不能当作可恢复的备份。
+  if (bytes.length > limit) bytes = encoder.encode(JSON.stringify(obj));
+  const receipt = download(bytes,name,'application/json');
+  if (bytes.length > limit) {
+    const tip = obj.design ? '请减少图片或动图帧后再导出。' : '请换用较小的图片后再导出。';
+    tell(`${receipt}。超过 ${limit/1024/1024} MiB，文件无法直接导回。${tip}`,true);
+  } else tell(receipt);
 }
 const isCropped = item => (item.crop && item.crop !== 'original') || item.zoom > 100;
 // 从白名单构造独立快照。复制和本机收藏可重新取景；对外分享只提供裁剪后的像素。
@@ -1530,10 +1562,11 @@ $('#partFile').onchange = async e => {
   const file = e.target.files[0], owner = state; e.target.value = '';
   if (!file) return;
   try {
-    if (file.size > 8*1024*1024) throw new Error('组合文件不能大于 8 MB');
-    const part = JSON.parse(await file.text());
+    if (file.size > PROJECT_BYTES) throw new Error('组合文件不能大于 8 MiB');
+    const part = parseFileJSON(await file.text());
+    if (!part?.component) throw new Error('请选择用「保存组件」导出的表盘组件 JSON。');
     if (owner !== state) throw new Error('工程已切换，请重新选择组件');
-    if (part?.kind !== 'group' && file.size > 2*1024*1024) throw new Error('组件文件不能大于 2 MB');
+    if (part.kind !== 'group' && file.size > PART_BYTES) throw new Error('组件文件不能大于 2 MiB');
     await insertPart(part);
     tell('已导入组件');
   } catch (err) { tell('导入失败：' + err.message, true); }
@@ -1588,7 +1621,7 @@ $('#cfgFile').onchange = async e => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
   try {
-    if (file.size > 8*1024*1024) throw new Error('工程文件不能大于 8 MB');
+    if (file.size > PROJECT_BYTES) throw new Error('单张工程不能大于 8 MiB。多张作品请到「我的表盘 → 恢复备份」打开。');
     await Projects.importFile(file);
   } catch (err) { tell('导入失败：' + err.message, true); }
 };
@@ -1607,10 +1640,10 @@ async function start() {
   try {
     await FontBank.init();
     const saved = localStorage.getItem(STORAGE) || localStorage.getItem('kebiao-face-v1');
-    if (saved) { ref = await restore(saved); $('#status').textContent = '已恢复本机草稿'; }
-  } catch (err) {
+    if (saved) ref = await restore(saved);
+  } catch {
     blockedSave = true;
-    warning(`本机草稿无法读取，未覆盖原数据。请用「导出工程」备份。${err.message}`);
+    warning('草稿无法读取，原数据未覆盖。请从「我的表盘」打开已保存的作品，或导入之前导出的工程。');
   } finally { document.body.inert = false; }
   refresh(); checkpoint(JSON.stringify(state));
   Projects.resume(ref);
