@@ -25,7 +25,8 @@ try {
     };
     const project = async () => JSON.parse(await download('#exportCfg'));
     const importProject = async data => {
-      await el('#cfgFile').setInputFiles(file(data)); await page.getByText(/已导入工程/).waitFor();
+      await el('#cfgFile').setInputFiles(file(data));
+      await click('#discardDraft'); await page.getByText(/已导入工程/).waitFor();
     };
     const noOverflow = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const initial = await project();

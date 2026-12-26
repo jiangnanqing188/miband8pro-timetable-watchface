@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.OpenableColumns;
@@ -45,6 +46,8 @@ public class MainActivity extends Activity {
     private boolean pickingFont;
     private boolean pickingAnimation;
     private boolean requestingWrite;
+    private boolean projectDialogOpen;
+    private Runnable unregisterDialogBack;
     private volatile boolean pageReady; // JS 桥接线程只读该标记，不跨线程调用 WebView。
 
     @Override
@@ -80,6 +83,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 pageReady = false;
+                setProjectDialogOpen(false);
                 finishPicker(null);
                 if (!PAGE.equals(url)) view.stopLoading();
             }
@@ -132,6 +136,31 @@ public class MainActivity extends Activity {
 
     boolean isPageReady() {
         return pageReady;
+    }
+
+    // 只在作品窗口打开时接管返回手势，其他时间保留系统默认行为。
+    void setProjectDialogOpen(boolean open) {
+        if (projectDialogOpen == open || (open && !pageReady)) return;
+        projectDialogOpen = open;
+        if (Build.VERSION.SDK_INT >= 33 && open) {
+            android.window.OnBackInvokedCallback callback = this::closeProjectDialog;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            unregisterDialogBack = () -> getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(callback);
+        } else if (unregisterDialogBack != null) {
+            unregisterDialogBack.run();
+            unregisterDialogBack = null;
+        }
+    }
+
+    private void closeProjectDialog() {
+        if (pageReady) web.evaluateJavascript("Projects.back()", null);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (projectDialogOpen) closeProjectDialog();
+        else super.onBackPressed();
     }
 
     private void finishPicker(Uri[] uris) {
@@ -232,6 +261,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         pageReady = false;
+        setProjectDialogOpen(false);
         finishPicker(null);
         web.removeJavascriptInterface("KebiaoApp");
         if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);

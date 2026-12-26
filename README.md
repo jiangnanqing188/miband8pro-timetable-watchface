@@ -4,7 +4,7 @@
 
 ## 打开新版
 
-- **已有构建文件**：用现代浏览器打开 `out/kebiao-app.html`，或将 `out/kebiao-app.apk` 传到 Android 手机安装。两端均在本地处理。不同浏览器和 App 不会自动同步，请用「保存工程 / 导入工程」换设备。
+- **已有构建文件**：用现代浏览器打开 `out/kebiao-app.html`，或将 `out/kebiao-app.apk` 传到 Android 手机安装。两端均在本地处理。不同浏览器和 App 不会自动同步，请用「导出工程 / 导入工程」换设备。
 - **从源码开始**：在仓库根目录运行 `node wf/jspack/bundle.mjs`，再直接打开生成的 `out/kebiao-app.html`。构建 HTML 只需 Node.js，不需要启动服务器。
 - **旧版本**：[Pages 网页](https://jiangnanqing188.github.io/miband8pro-timetable-watchface/) 和 [v1.0 APK](https://github.com/jiangnanqing188/miband8pro-timetable-watchface/releases/tag/v1.0) 不随这次源码修改更新。可用「导入工程」读取旧版 `课表备份.json`。
 
@@ -16,7 +16,9 @@
 4. 想把几项一起移动或留作下次用，在「全部组件 → 组合多个组件」勾选它们，点「组合所选」再点「收藏组件」。下次展开「我的素材库」即可复用。
 5. 点「生成表盘」，在手机上用 Gadgetbridge 打开 `kebiao.face`。普通表盘 ID 为 `167200916`，仅动图贴纸为 `167200917`，使用动态背景（含同时使用贴纸）为 `167200918`。同 ID 会替换，请先备份。
 
-**1.6 可以放大画布、旋转文字 / 图片 / 图形、原位换图、直接编辑组内成员，给收藏改名和分类。** 也可导入自有或获授权的 TTF / OTF 字体。字体文件只存本机，不随工程、组件或 `.face` 分发；换设备需重新导入同一文件。支持 1.5 工程和旧收藏。自制组件共 6 个名额，组合按成员数计算。[摆放和管理组件](手机App说明.md#摆放组件) · [制作可复用的组件](手机App说明.md#做一枚可复用的组件) · [管理本机字体](手机App说明.md#导入与管理本机字体)。
+**1.7 新增「我的表盘」。** 点顶栏「保存」给作品命名，下次按缩略图打开继续编辑。可更新原作、另存副本、改名或删除。自动草稿只有一份，不会覆盖已保存的作品。已有的工程 JSON 请先导入再保存，换设备前请另行导出备份。[管理多张表盘](手机App说明.md#我的表盘)。
+
+可以放大画布、旋转文字 / 图片 / 图形、原位换图、直接编辑组内成员，给收藏改名和分类。也可导入自有或获授权的 TTF / OTF 字体。字体文件只存本机，不随工程、组件或 `.face` 分发；换设备需重新导入同一文件。支持旧工程和收藏。自制组件共 6 个名额，组合按成员数计算。[摆放和管理组件](手机App说明.md#摆放组件) · [制作可复用的组件](手机App说明.md#做一枚可复用的组件) · [管理本机字体](手机App说明.md#导入与管理本机字体)。
 
 **动态背景和动图贴纸可同时播放。** 「添加动图 → 单图做动作」能让一张人物图呼吸、蹦跳或摇摆，也可以导入 GIF、动态 WebP 或多张图片。背景最多 6 帧，贴纸最多 16 帧、长边 160 像素，两层可独立调速，默认亮屏播一次。动态背景表盘设有 4 MiB 的软件试用上限，并非设备规格。已验证浏览器和包内 Lua 模拟，手环安装、播放、内存和耗电仍需实测。[动图导入和帧编辑](手机App说明.md#制作动图贴纸)。
 
@@ -28,6 +30,16 @@
 
 `wf/jspack/app-template.html` 和 `editor.js` 负责界面及本地文件，`library.js` 与 `fonts.js` 分别管理本机素材和授权字体（IndexedDB），`motion.js` 负责内置动效与拆帧，`backgrounds.js`、`badge.js`、`designer.js` 负责绘制与打包资源，`timetable.js` 处理课表和 Lua 数据，`facepack.js` 写入二进制。手环逻辑 `wf/app/lua/main.lua` 也供电脑端 `wf/make_project.py` 使用。
 
+`wf/jspack/projects.js` 管理命名作品，浏览器使用独立 IndexedDB，Android 通过 `KebiaoBridge.java` 和 `ProjectStore.java` 写入 App 私有目录。列表只读元数据与缩略图；修改、删除校验版本。作品编号与版本只在本机使用，不写入工程文件。只测文件层可用 JDK 在临时目录运行：
+
+```bash
+classes=$(mktemp -d)
+javac --release 8 -encoding UTF-8 -d "$classes" android/src/com/kebiao/watchface/ProjectStore.java android/test/ProjectStoreTest.java
+java -cp "$classes" com.kebiao.watchface.ProjectStoreTest
+```
+
+离线页面与打包回归：
+
 ```bash
 node wf/jspack/bundle.mjs
 node wf/jspack/test_timetable.mjs
@@ -37,6 +49,7 @@ node wf/test/run_test.mjs                # 旧电脑格式与新版显示逻辑
 node wf/jspack/test_editor.mjs           # 可选：Chrome 电脑 / 手机尺寸交互回归
 node wf/jspack/test_basics.mjs           # 可选：Chrome 裁剪分享、组合拖动、素材库及存储异常
 node wf/jspack/test_tools.mjs            # 可选：Chrome 缩放平移、旋转与封面像素、换图、组内编辑、分类和字体
+node wf/jspack/test_projects.mjs         # 可选：Chrome 作品库、切换保护、跨窗口冲突及模拟安卓桥接
 node wf/jspack/test_pack.mjs             # 可选：与已有 Java 参考包逐字节比对
 ```
 

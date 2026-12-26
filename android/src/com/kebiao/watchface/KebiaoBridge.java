@@ -12,17 +12,85 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 
-/** 只向本地编辑器提供固定的导出类型，不接受网页指定的路径。 */
+/** 只向本地编辑器提供私有作品库和固定的导出类型，不接受网页指定的路径。 */
 public class KebiaoBridge {
     private final MainActivity act;
 
     KebiaoBridge(MainActivity act) {
         this.act = act;
+    }
+
+    private interface ProjectAction {
+        String run(ProjectStore store) throws IOException, JSONException;
+    }
+
+    @JavascriptInterface
+    public void setProjectDialogOpen(boolean open) {
+        if (act.isPageReady()) act.runOnUiThread(() -> act.setProjectDialogOpen(open));
+    }
+
+    private String projects(ProjectAction action) {
+        if (!act.isPageReady()) return "ERR:仅允许本地编辑器访问";
+        try {
+            return "OK:" + action.run(new ProjectStore(act.getFilesDir()));
+        } catch (ProjectStore.Failure e) {
+            return "ERR:" + e.getMessage();
+        } catch (JSONException e) {
+            return "ERR:作品信息无效";
+        } catch (IOException | RuntimeException e) {
+            return "ERR:无法读写我的表盘，请检查本机可用空间";
+        }
+    }
+
+    @JavascriptInterface
+    public String listProjects() {
+        return projects(store -> {
+            JSONArray list = new JSONArray();
+            for (String meta : store.list()) {
+                if (meta == null) { list.put(JSONObject.NULL); continue; }
+                try { list.put(new JSONObject(meta)); }
+                catch (JSONException e) { list.put(JSONObject.NULL); }
+            }
+            return list.toString();
+        });
+    }
+
+    @JavascriptInterface
+    public String readProject(String id, int revision) {
+        return projects(store -> store.read(id, revision));
+    }
+
+    @JavascriptInterface
+    public String writeProject(String id, int expectedRevision, String meta, String raw) {
+        return projects(store -> {
+            if (meta == null || meta.length() > ProjectStore.MAX_META) throw new ProjectStore.Failure("作品信息无效");
+            JSONObject info = new JSONObject(meta);
+            String name = info.getString("name"), thumb = info.getString("thumb");
+            Object rev = info.get("rev"), updated = info.get("updated");
+            if (info.length() != 5 || id == null || !id.equals(info.get("id"))
+                    || !(rev instanceof Integer || rev instanceof Long) || info.getLong("rev") != expectedRevision + 1L
+                    || !(updated instanceof Long || updated instanceof Integer) || info.getLong("updated") <= 0
+                    || !(info.get("name") instanceof String) || name.trim().isEmpty() || name.length() > 32
+                    || !thumb.matches("data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}")) {
+                throw new ProjectStore.Failure("作品信息无效");
+            }
+            store.write(id, expectedRevision, info.toString(), raw);
+            return "";
+        });
+    }
+
+    @JavascriptInterface
+    public String deleteProject(String id, int revision) {
+        return projects(store -> { store.delete(id, revision); return ""; });
     }
 
     private static String mimeType(String filename) {

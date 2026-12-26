@@ -18,6 +18,10 @@ try {
     page.on('pageerror', err => errors.push(err.message));
     page.on('request', req => { if (/^https?:/.test(req.url())) errors.push(req.url()); });
     const click = sel => page.locator(sel).click();
+    const replaceDraft = async data => {
+      await page.locator('#cfgFile').setInputFiles(jsonFile(data));
+      await click('#discardDraft'); await page.getByText(/已导入工程/).waitFor();
+    };
     const download = async sel => {
       const [file] = await Promise.all([page.waitForEvent('download'), click(sel)]);
       return readFile(await file.path());
@@ -266,7 +270,7 @@ try {
     await click('#splitPose'); await page.waitForSelector('#frameEdit [data-frame="11"]');
     await click('[data-tab=wall]'); await click('#clearWall');
     assert(await page.evaluate(() => !state.design.bg.wall && !wallPlaying && playing.data.count === 12));
-    await page.locator('#cfgFile').setInputFiles(jsonFile(project)); await page.getByText(/已导入工程/).waitFor();
+    await replaceDraft(project);
     await click('[data-layer=custom1]');
     // 无原生解码器也能加载已拆帧组件、自己制作序列；导入失败不改变当前动图。
     await page.evaluate(() => { window.ImageDecoder = undefined; });
@@ -284,8 +288,7 @@ try {
     await page.locator('#cfgFile').setInputFiles(jsonFile(Buffer.from(JSON.stringify(bad))));
     await page.getByText(/导入失败：动图参数/).waitFor();
     assert.deepEqual(JSON.parse(await download('#exportCfg')),JSON.parse(project));
-    await page.locator('#cfgFile').setInputFiles(jsonFile(project));
-    await page.getByText(/已导入工程/).waitFor();
+    await replaceDraft(project);
     await page.emulateMedia({ reducedMotion:'no-preference' });
     await click('[data-layer=custom1]'); await page.locator('#motionMode').selectOption('once');
     await page.waitForFunction(() => frame > 0);
@@ -375,12 +378,12 @@ try {
     const saved = await download('#exportCfg');
     await page.reload(); await page.waitForSelector('[data-key=custom0]');
     assert.deepEqual(JSON.parse(await download('#exportCfg')),JSON.parse(saved));
-    await page.locator('#cfgFile').setInputFiles(jsonFile(saved)); await page.getByText(/已导入工程/).waitFor();
+    await replaceDraft(saved);
     await click('[data-layer=custom0]'); await click('[data-prop=locked]'); await click('#undo');
     await page.waitForFunction(() => selected === 'custom0' && $('#caption').value === '副本' && layer(selected).locked);
     await click('[data-tab=widgets]'); await click('[data-lock=custom0]');
     assert(!await page.evaluate(() => layer('custom0').locked));
-    await page.locator('#cfgFile').setInputFiles(jsonFile(saved)); await page.getByText(/已导入工程/).waitFor();
+    await replaceDraft(saved);
     for (const prop of ['on','locked']) {
       const bad = JSON.parse(saved); bad.design.decor[0][prop] = 'false';
       await page.locator('#cfgFile').setInputFiles(jsonFile(Buffer.from(JSON.stringify(bad))));

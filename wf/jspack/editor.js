@@ -71,12 +71,12 @@ function tell(message, error = false) {
 function warning(message) {
   $('#warning').hidden = !message;
   $('#warning').textContent = message;
-  $('#status').textContent = message ? '未自动保存' : '已保存到本机';
+  $('#status').textContent = message ? '草稿未暂存' : '草稿已暂存';
 }
 function validDraft() {
   try { Timetable.validate(state); }
   catch (e) {
-    invalidEdit = true; historyButtons();
+    invalidEdit = true; historyButtons(); Projects.mark(true);
     warning(e.message + '。已保留上一次有效草稿。'); return false;
   }
   invalidEdit = false;
@@ -87,9 +87,10 @@ function persist() {
   if (!validDraft()) return;
   const raw = JSON.stringify(state);
   checkpoint(raw); historyButtons();
+  Projects.mark();
   if (blockedSave) return;
-  try { localStorage.setItem(STORAGE, raw); warning(''); }
-  catch { warning('本机存储不可用或已满，离开前请点「保存工程」备份文件。'); }
+  try { localStorage.setItem(STORAGE, Projects.draft(raw)); warning(''); }
+  catch { warning('草稿未能暂存。已保存的作品可从「我的表盘」打开；新修改请点「保存」或「导出工程」。'); }
 }
 // 离开输入框时先记下这一笔，否则紧接着删除组件或切换模板会合并进同一次撤销。
 document.addEventListener('change', () => { if (saveTimer) persist(); });
@@ -180,7 +181,7 @@ function loadImage(src) {
     img.src = src;
   });
 }
-async function restore(raw) {
+async function readDesign(raw) {
   const o = JSON.parse(raw);
   if (!o || !Array.isArray(o.courses)) throw new Error('请选择表盘工程或原版课表 JSON');
   Timetable.validate(o);
@@ -194,8 +195,16 @@ async function restore(raw) {
   await FontBank.prepare(cfg.design);
   // 原版备份的 weeks 可能是数字列表，统一成编辑框可读的表达式。
   for (const c of cfg.courses) if (Array.isArray(c.weeks)) c.weeks = Timetable.compactWeeks(Timetable.parseWeeks(c.weeks));
+  return {cfg, loaded, ref:o._localProject};
+}
+function applyDesign({cfg,loaded}) {
   images.clear(); loaded.forEach((img, src) => images.set(src, img));
   state = cfg; selected = ''; memberIndex = -1; blockedSave = false;
+}
+async function restore(raw) {
+  const design = await readDesign(raw);
+  applyDesign(design);
+  return design.ref;
 }
 function imageSources(item) {
   if (item.kind === 'motion') return item.frames;
@@ -313,7 +322,7 @@ function changed(continuous = false) {
   if (!continuous || invalidEdit) { persist(); return; }
   clearTimeout(saveTimer); saveTimer = null;
   if (!validDraft()) return;
-  saveTimer = setTimeout(persist, 350); historyButtons();
+  saveTimer = setTimeout(persist, 350); historyButtons(); Projects.mark(true);
 }
 function refresh() {
   showBackground(); renderForms(); draw(); renderLayers(); showProperties();
@@ -1292,11 +1301,12 @@ async function insertPart({kind, component:raw}) {
 }
 $('#importPart').onclick = () => $('#partFile').click();
 $('#partFile').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = '';
+  const file = e.target.files[0], owner = state; e.target.value = '';
   if (!file) return;
   try {
     if (file.size > 8*1024*1024) throw new Error('组合文件不能大于 8 MB');
     const part = JSON.parse(await file.text());
+    if (owner !== state) throw new Error('工程已切换，请重新选择组件');
     if (part?.kind !== 'group' && file.size > 2*1024*1024) throw new Error('组件文件不能大于 2 MB');
     await insertPart(part);
     tell('已导入组件');
@@ -1349,9 +1359,7 @@ $('#cfgFile').onchange = async e => {
   if (!file) return;
   try {
     if (file.size > 8*1024*1024) throw new Error('工程文件不能大于 8 MB');
-    const raw = await file.text();
-    await restore(raw); refresh(); persist(); switchTab('widgets');
-    tell(`已导入工程，包含 ${state.courses.length} 门课`);
+    await Projects.importFile(file);
   } catch (err) { tell('导入失败：' + err.message, true); }
 };
 $('#gen').onclick = async () => {
@@ -1365,15 +1373,17 @@ $('#gen').onclick = async () => {
 };
 async function start() {
   document.body.inert = true;
+  let ref;
   try {
     await FontBank.init();
     const saved = localStorage.getItem(STORAGE) || localStorage.getItem('kebiao-face-v1');
-    if (saved) { await restore(saved); $('#status').textContent = '已恢复本机草稿'; }
+    if (saved) { ref = await restore(saved); $('#status').textContent = '已恢复本机草稿'; }
   } catch (err) {
     blockedSave = true;
-    warning(`本机草稿无法读取，未覆盖原数据。请用「保存工程」备份。${err.message}`);
+    warning(`本机草稿无法读取，未覆盖原数据。请用「导出工程」备份。${err.message}`);
   } finally { document.body.inert = false; }
   refresh(); checkpoint(JSON.stringify(state));
+  Projects.resume(ref);
   window.addEventListener('pagehide', () => { if (saveTimer) persist(); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) draw(); else if (saveTimer) persist();
@@ -1385,4 +1395,3 @@ async function start() {
   }
   setTimeout(tick, 60000 - Date.now()%60000 + 10);
 }
-start();
