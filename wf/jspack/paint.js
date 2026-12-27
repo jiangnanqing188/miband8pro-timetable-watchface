@@ -4,7 +4,7 @@
   const base = $('#paintBase'), paper = $('#paintPaper'), color = $('#paintColor'), size = $('#paintSize');
   const pen = $('#paintPen'), eraser = $('#paintEraser'), apply = $('#paintApply');
   const undo = $('#paintUndo'), redo = $('#paintRedo'), clear = $('#paintClear');
-  const showInk = $('#paintShowInk'), hint = $('#paintLayerHint');
+  const showInk = $('#paintShowInk'), hint = $('#paintLayerHint'), guard = $('#paintGuard');
   // 只在一笔结束时记录透明层。最多 9 个步骤，另保留打开时的状态用于判断是否有修改。
   const steps = [];
   let session, sheet, ink, stroke, erasing, index, pending;
@@ -165,7 +165,7 @@
     if (session) dispose(); // 上次 close 事件可能还在排队。
     const bg = state.design.bg, moving = bg.id === 'motion';
     const drawing = bg.id === 'photo' ? bg.drawing : null;
-    session = {owner:state, design:state.design, bg, source:{...bg}, drawing, frames:bg.wall?.frames, busy:false};
+    session = {owner:state, design:state.design, bg, source:{...bg}, drawing, frames:bg.wall?.frames, busy:false, initialPaper:paper.value};
     ink = canvas(W,H).getContext('2d',{willReadFrequently:true});
     try {
       if (drawing) ink.drawImage(images.get(drawing.ink),0,0);
@@ -176,7 +176,20 @@
     base.value = moving ? 'solid' : 'current';
     size.oninput(); changeBase(); dialog.showModal();
   };
-  $('#paintCancel').onclick = () => dialog.close();
+  function requestExit(e) {
+    if (!dialog.open || !session) return;
+    e?.preventDefault();
+    if (stroke || guard.open) return;
+    // 确认期间不能让刚才的异步解码提交。留在画板时仍保留底图、笔迹和撤销步骤。
+    if (session.busy) { session = {...session, busy:false}; controls(); }
+    // 动态背景打开画板时默认就是纯色。只看过底图、撤销回原样都可直接离开。
+    const changedBase = session.source.id === 'motion' ? paper.value !== session.initialPaper : session.baseChanged;
+    if (changedBase || steps[index] !== session.initial) guard.showModal();
+    else dialog.close();
+  }
+  dialog.oncancel = requestExit;
+  $('#paintCancel').onclick = () => dialog.requestClose ? dialog.requestClose() : requestExit();
+  $('#discardPaint').onclick = () => { guard.close(); dialog.close(); };
   dialog.addEventListener('close', () => { if (!dialog.open) dispose(); });
 
   apply.onclick = async () => {

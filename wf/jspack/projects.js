@@ -7,14 +7,16 @@ const Projects = (() => {
   let current, savedRaw, editing, asCopy;
 
   const batch = $('#batchDialog');
-  const dialogs = [remove, manage, save, guard, batch, gallery, $('#paintDialog')];
+  const dialogs = [remove, manage, save, guard, batch, gallery, $('#paintGuard'), $('#paintDialog')];
   if (typeof window.KebiaoApp?.setProjectDialogOpen === 'function') {
     const watcher = new MutationObserver(() => window.KebiaoApp.setProjectDialogOpen(dialogs.some(d => d.open)));
     for (const dialog of dialogs) watcher.observe(dialog, {attributeFilter:['open']});
   }
   function back() {
     const top = dialogs.find(d => d.open);
-    if (top && !top.hasAttribute('aria-busy')) top.close();
+    if (!top || top.hasAttribute('aria-busy')) return;
+    if (top === $('#paintDialog')) $('#paintCancel').click();
+    else top.close();
   }
 
   function validRef(item) {
@@ -120,9 +122,45 @@ const Projects = (() => {
     $('.status svg').toggleAttribute('hidden', !saved);
     $('#workState').textContent = label || '本机编辑';
   }
-  function draft(raw) {
-    // 绑定与草稿一次写入，避免配额不足时将旧画面关联到新作品。
-    return current ? JSON.stringify({...state, _localProject:{...current, dirty:raw !== savedRaw}}) : raw;
+  // 大工程有时能存进作品库，却装不进自动草稿。仅当整张已保存时，才可用同一键原子换成精确版本的引用。
+  const savedPrefix = 'kebiao-saved-v1:';
+  function savedLink(item) { return savedPrefix + JSON.stringify(reference(item)); }
+  function writeDraft(raw) {
+    const dirty = raw !== savedRaw;
+    const draft = current ? JSON.stringify({...state, _localProject:{...current, dirty}}) : raw;
+    try { localStorage.setItem(STORAGE, draft); }
+    catch (err) {
+      if (err.name !== 'QuotaExceededError' || !current || dirty) throw err;
+      localStorage.setItem(STORAGE, savedLink(current));
+    }
+  }
+  async function restoreSaved(ref) {
+    // WebView 首次执行脚本时可能尚未获准读文件。只有本地页面加载完成后才取这一份工程。
+    const app = window.KebiaoApp;
+    if (app?.isPageReady && !app.isPageReady()) {
+      await new Promise((resolve, reject) => {
+        const ready = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          window.removeEventListener('kebiao-ready', ready);
+          reject(new Error(unavailable));
+        }, 3000);
+        window.addEventListener('kebiao-ready', ready, {once:true});
+      });
+    }
+    const raw = await store('read',ref);
+    checkSize(raw);
+    await restore(raw);
+    return {...reference(ref), dirty:false};
+  }
+  async function restoreDraft(saved) {
+    if (!saved.startsWith(savedPrefix)) return restore(saved);
+    const ref = JSON.parse(saved.slice(savedPrefix.length));
+    if (!validRef(ref)) throw new Error('作品引用无效');
+    try { return await restoreSaved(ref); }
+    catch {
+      // 作品可能已在另一窗口变更。这里没有独立草稿要保护，不要因此禁用之后的自动暂存。
+      tell('未能自动打开上次保存的版本。请到「我的表盘」查看最新作品或恢复备份。',true);
+    }
   }
   function resume(ref) {
     if (validRef(ref)) {
@@ -310,13 +348,19 @@ const Projects = (() => {
     });
   };
   $('#deleteProject').onclick = () => {
-    $('#deleteInfo').textContent = `「${editing.name}」将从我的表盘中永久删除。${current?.id === editing.id ? '当前画面仍保留为草稿。' : ''}`;
+    $('#deleteInfo').textContent = `「${editing.name}」将从我的表盘中永久删除。${current?.id === editing.id ? '当前画面会留在编辑器里，但关闭后可能无法找回。需要保留请先导出工程。' : ''}`;
     $('#deleteError').textContent = ''; remove.showModal();
   };
   $('#cancelDelete').onclick = () => remove.close();
   $('#confirmDelete').onclick = () => run(remove,'#deleteError',async () => {
     await store('delete',editing);
     if (current?.id === editing.id) { current = null; savedRaw = null; persist(); }
+    // 大图移除后可能仍然无法暂存。只清除指向这次已删除版本的链接，不能碰另一窗口的草稿。
+    try {
+      if (localStorage.getItem(STORAGE) === savedLink(editing)) localStorage.setItem(STORAGE,'');
+    } catch {
+      warning('作品已删除，但无法核对本机草稿。请先导出仍需保留的修改。'); mark();
+    }
     remove.close(); manage.close(); await list();
   });
 
@@ -492,5 +536,5 @@ const Projects = (() => {
       } finally { $('#batchProgress').textContent = ''; }
     });
   };
-  return {draft, mark, resume, importFile, back};
+  return {writeDraft, restoreDraft, mark, resume, importFile, back};
 })();

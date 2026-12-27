@@ -215,7 +215,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
 .projectOpen small{font-size:.74rem;padding-right:38px}.projectCard .projectManage{position:absolute;right:-3px;bottom:2px;color:var(--muted);border:0;background:none;padding:0;min-height:44px}
 .projectManage:hover{color:var(--blue);background:var(--tint)}#galleryStatus:not(:empty){padding:18px 0;text-align:center}
 #galleryNote{font-size:.8rem;margin-top:18px}#projectGuard .dialogActions{display:grid;grid-template-columns:1fr 1fr}
-#saveBeforeSwitch{grid-column:1/-1}#discardDraft{color:var(--red)}
+#saveBeforeSwitch{grid-column:1/-1}#discardDraft,#discardPaint{color:var(--red)}
 @media(max-width:540px){
  dialog,#projectGallery{padding:16px}#projectGallery{padding-top:10px}.projectIntro{gap:10px;margin-bottom:14px;padding-bottom:14px}
  .projectIntro div{flex-basis:calc(100% - 76px)}.projectIntro button{flex:1;padding-inline:6px}
@@ -463,6 +463,14 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
       <div class="dialogActions"><button id="paintCancel" autofocus>取消</button><button class="primary" id="paintApply">应用背景</button></div>
     </div>
   </div>
+</dialog>
+<dialog id="paintGuard" aria-labelledby="paintGuardTitle" aria-describedby="paintGuardInfo">
+  <h1 id="paintGuardTitle">放弃这次手绘？</h1>
+  <p id="paintGuardInfo">手绘还没应用到表盘。放弃后，刚才的笔迹和底色修改都会丢失。</p>
+  <form method="dialog" class="dialogActions">
+    <button id="keepPainting" class="primary" autofocus>继续绘制</button>
+    <button type="button" id="discardPaint">放弃修改</button>
+  </form>
 </dialog>
 <dialog id="projectGallery" aria-labelledby="galleryTitle">
   <div class="line"><h1 id="galleryTitle">我的表盘 <span id="projectCount"></span></h1>

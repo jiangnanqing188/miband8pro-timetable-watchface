@@ -90,7 +90,8 @@ async function cancelMember() {
   await p.close(); console.log('✓ 取消组内拖动不改动其他成员的参考坐标，不多占一步撤销');
 }
 async function exportLimits() {
-  const {p,tap,pick,el,download}=await editor(360,640);
+  const {p,tap,pick,el,download,closed,status}=await editor(360,640);
+  await tap('#saveProject'); await el('#faceName').fill('旧草稿'); await tap('#confirmSave'); await closed('#projectSave');
   const cfg=JSON.parse(await download('#exportCfg'));
   // 合法旧工程可带比普通贴纸大的图片；单项不能导回时保留原始文件并明确告知。
   const data=await p.evaluate(()=>{
@@ -108,9 +109,24 @@ async function exportLimits() {
   await tap('#copyDecor'); assert((await download('#exportCfg')).length>8*1024*1024);
   assert.match(await el('#msg.error').textContent(),/超过 8 MiB.*无法直接导回/);
   await tap('#undo'); await el('#redo:enabled').waitFor();
-  assert((await download('#exportCfg')).length<8*1024*1024);
+  const large = await download('#exportCfg');
+  assert(large.length<8*1024*1024);
   assert.equal(await el('#msg.error').count(),0);
-  await p.close(); console.log('✓ 过大组件与工程导出给出无法直接导回的提示，撤销后恢复正常导出');
+  // 已超出本地草稿容量，但作品库可以保存；启动不能再回到较小的旧画面。
+  await status('草稿未暂存');
+  await tap('#saveProject'); await el('#faceName').fill('双贴纸'); await tap('#confirmSave'); await closed('#projectSave');
+  await status('作品已保存'); const face = await download('#gen');
+  await p.reload(); await status('作品已保存'); assert(await el('#warning').isHidden());
+  assert(large.equals(await download('#exportCfg')) && face.equals(await download('#gen')));
+  await tap('[data-bg=mist]'); await status('草稿未暂存');
+  await tap('#saveProject'); assert.equal(await el('#faceName').inputValue(),'双贴纸');
+  await tap('#confirmSave'); await closed('#projectSave'); await p.reload(); await status('作品已保存');
+  assert.equal((await el('[data-bg=mist]').getAttribute('aria-pressed')),'true');
+  await tap('#openProjects'); await tap('[aria-label="管理 双贴纸"]'); await tap('#deleteProject'); await tap('#confirmDelete');
+  await closed('#projectManage'); await tap('#galleryClose'); await status('草稿未暂存');
+  await p.reload(); await el('[data-key=clock]').waitFor(); assert(await el('#warning').isHidden());
+  await tap('#openProjects'); await tap('[aria-label="打开 旧草稿"]'); await closed('#projectGallery');
+  await p.close(); console.log('✓ 超限文件提示、撤销后导出、大作品保存重启与更新、删除不遗留失效引用');
 }
 try {
   for (const [w,h] of [[1366,900],[320,568],[360,640],[375,667],[390,844]]) await journey(w,h);

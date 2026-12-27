@@ -316,6 +316,10 @@ async function testBridge() {
   assert.equal(await p.textContent('#workState'),'草稿未暂存');
   await p.tap('#drawBg'); await p.waitForFunction(() => window.KebiaoApp.open);
   await p.tap('#paintCanvas'); await p.evaluate(() => Projects.back());
+  await p.waitForSelector('#paintGuard[open]');
+  await p.evaluate(() => Projects.back());
+  assert(await p.isHidden('#paintGuard') && await p.isEnabled('#paintUndo') && await p.evaluate(() => window.KebiaoApp.open));
+  await p.evaluate(() => Projects.back()); await p.tap('#discardPaint');
   await p.waitForFunction(() => !window.KebiaoApp.open);
   assert(await p.isHidden('#paintDialog'));
   assert.equal(await p.getAttribute('[data-bg=moon]','aria-pressed'),'true');
@@ -345,10 +349,62 @@ async function testBridge() {
   console.log('✓ 320px：模拟安卓桥接的私有读写、草稿配额不足、失败不切换、坏记录隔离和逐层返回');
 }
 
+// 模拟 WebView 在内联脚本之后放行文件访问；会话存储在测试中模拟跨刷新保留的私有作品。
+async function testResumeLink() {
+  const p = await browser.newPage({viewport:{width:320,height:568},hasTouch:true,isMobile:true});
+  const errors=[];
+  p.on('pageerror',err=>errors.push(err.message)); p.setDefaultTimeout(6000);
+  await p.addInitScript(()=>{
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value) {
+      if (key==='kebiao-studio-v1' && value.length>300 && !window.allowDraft) throw new DOMException('quota','QuotaExceededError');
+      set.call(this,key,value);
+    };
+    window.KebiaoApp={
+      reads:0,
+      isPageReady() { this.checked=true; return !!this.ready; },
+      writeProject(id,rev,data,raw) {
+        if ((JSON.parse(sessionStorage.record||'null')?.rev||0)!==rev) return 'ERR:版本冲突';
+        sessionStorage.record=data; sessionStorage.body=raw; return 'OK:';
+      },
+      readProject(id,rev) {
+        this.reads++;
+        const meta=JSON.parse(sessionStorage.record);
+        return this.ready && meta.id===id && meta.rev===rev ? 'OK:'+sessionStorage.body : 'ERR:版本已变更';
+      },
+    };
+  });
+  const allow=()=>p.evaluate(()=>{ KebiaoApp.ready=true; window.dispatchEvent(new Event('kebiao-ready')); });
+  const restart=async()=>{
+    await p.reload(); await p.waitForFunction(()=>KebiaoApp.checked);
+    assert.equal(await p.evaluate(()=>KebiaoApp.reads),0); await allow(); await p.waitForSelector('[data-key=clock]');
+    assert.equal(await p.evaluate(()=>KebiaoApp.reads),1);
+  };
+  await p.goto(url); await allow(); await p.tap('[data-bg=moon]');
+  await p.tap('#saveProject'); await p.fill('#faceName','月下'); await p.tap('#confirmSave');
+  await p.waitForSelector('#projectSave',{state:'hidden'}); await restart();
+  assert.equal(await p.textContent('#workState'),'作品已保存');
+  assert.equal(await p.getAttribute('[data-bg=moon]','aria-pressed'),'true');
+  const link=await p.evaluate(()=>localStorage.getItem('kebiao-studio-v1'));
+  assert(link && link.length<300 && !link.includes('design'));
+  await p.locator('#cfgFile').setInputFiles({name:'引用.json',mimeType:'application/json',buffer:Buffer.from(link)});
+  await p.waitForSelector('#msg.error'); assert.equal(await p.evaluate(()=>KebiaoApp.reads),1,'外部文件不得触发本机读取');
+  await p.evaluate(()=>{ const item=JSON.parse(sessionStorage.record); item.rev++; sessionStorage.record=JSON.stringify(item); });
+  await restart(); assert.match(await p.textContent('#msg'),/我的表盘/);
+  assert.equal(await p.evaluate(()=>localStorage.getItem('kebiao-studio-v1')),link);
+  await p.evaluate(()=>{ window.allowDraft=true; }); await p.tap('[data-bg=mist]');
+  assert.equal(await p.textContent('#workState'),'仅存草稿');
+  await p.tap('#saveProject'); assert(await p.isHidden('#saveAsCopy')); await p.tap('#cancelSave');
+  await p.reload(); await p.waitForSelector('[data-bg=mist][aria-pressed=true]');
+  assert.equal(await p.evaluate(()=>KebiaoApp.reads),0); assert.deepEqual(errors,[]); await p.close();
+  console.log('✓ 模拟 WebView 延迟就绪、超配额重开、外部引用拒绝、过期版本不绑定且可暂存新草稿');
+}
+
 try {
   for (const width of [1366, 390]) await testProjects(width);
   await testConflict();
   await testBridge();
+  await testResumeLink();
 } finally {
   await browser.close();
 }

@@ -121,6 +121,7 @@ async function run(width) {
   assert.equal(pixel(remaining,100,260),pixel(cropped,100,260)); assert.equal(pixel(remaining,231,324),'00ff00ff');
   await tap('#paintShowInk'); assert.match(await el('#paintLayerHint').textContent(),/重新勾选/);
   for (const tool of ['Pen','Eraser','Color','Size','Clear','Undo','Redo','Apply']) assert(await el('#paint'+tool).isDisabled());
+  await tap('#paintCancel'); await tap('#keepPainting'); assert(!await el('#paintShowInk').isChecked());
   await dot(231,324); assert((await pixels(await board())).equals(cropped));
   await tap('#paintShowInk'); assert.equal(await board(),erased,'隐藏时触摸画布不能修改笔迹');
   await tap('#paintUndo'); assert(await el('#paintApply').isDisabled());
@@ -162,7 +163,7 @@ async function run(width) {
   // 重载后不能沿用上次的橡皮粗细；用 48 px 覆盖 24 px 绿点和抗锯齿边缘。
   await tap('#paintEraser'); await el('#paintSize').fill('48'); await dot(231,324);
   assert((await pixels(await board())).equals(await pixels(solid.drawing.base)),'擦净绿点后应逐像素还原纯色底图');
-  await tap('#paintCancel');
+  await tap('#paintCancel'); await tap('#discardPaint');
   await tap('#forgetPhoto'); const removed = (await project()).design.bg;
   assert(!removed.photo && !removed.drawing); await undo(); assert.deepEqual((await project()).design.bg,solid);
   await pick('#uploadBg',photoFile()); await p.waitForFunction(() => document.querySelector('#zoom').value === '100');

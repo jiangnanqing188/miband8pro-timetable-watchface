@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageReady = view == web && PAGE.equals(url) && PAGE.equals(view.getUrl());
+                if (pageReady) view.evaluateJavascript("window.dispatchEvent(new Event('kebiao-ready'))", null);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {

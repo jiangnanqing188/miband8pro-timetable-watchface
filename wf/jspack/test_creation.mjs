@@ -77,7 +77,16 @@ async function run(width) {
   // 在已有底图上涂画，不能烘焙上层时间文字；取消、橡皮、清空和两级撤销各自独立。
   await tap('[data-bg=moon]'); await el('#dim').fill('34');
   const original = await download('#exportBg');
-  await tap('#drawBg'); await tap('#paintCanvas'); await tap('#paintCancel');
+  await tap('#drawBg'); await tap('#paintCanvas');
+  const mark = await screen('#paintCanvas');
+  await p.keyboard.press('Escape'); await el('#paintGuard').waitFor();
+  assert(await el('#keepPainting').evaluate(n=>document.activeElement === n));
+  await p.keyboard.press('Escape'); await el('#paintGuard').waitFor({state:'hidden'});
+  assert.equal(await screen('#paintCanvas'),mark);
+  await tap('#paintCancel'); await tap('#keepPainting');
+  await tap('#paintUndo'); await tap('#paintCancel'); await el('#paintDialog').waitFor({state:'hidden'});
+  await tap('#drawBg'); await el('#paintBase').selectOption('solid');
+  await tap('#paintCancel'); await tap('#discardPaint');
   assert(original.equals(await download('#exportBg')));
   await tap('#drawBg');
   const blank = await screen('#paintCanvas');

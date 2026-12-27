@@ -34,6 +34,11 @@ public class KebiaoBridge {
     }
 
     @JavascriptInterface
+    public boolean isPageReady() {
+        return act.isPageReady();
+    }
+
+    @JavascriptInterface
     public void setProjectDialogOpen(boolean open) {
         if (act.isPageReady()) act.runOnUiThread(() -> act.setProjectDialogOpen(open));
     }

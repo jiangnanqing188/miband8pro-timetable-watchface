@@ -94,7 +94,7 @@ function persist() {
   if (!pending && raw !== latest?.raw) dismissMessage();
   checkpoint(raw); historyButtons();
   if (!blockedSave) {
-    try { localStorage.setItem(STORAGE, Projects.draft(raw)); warning(''); }
+    try { Projects.writeDraft(raw); warning(''); }
     catch { warning('草稿未能暂存。已保存的作品可从「我的表盘」打开；新修改请点「保存」或「导出工程」。'); }
   }
   Projects.mark();
@@ -1639,8 +1639,8 @@ async function start() {
   let ref;
   try {
     await FontBank.init();
-    const saved = localStorage.getItem(STORAGE) || localStorage.getItem('kebiao-face-v1');
-    if (saved) ref = await restore(saved);
+    const saved = localStorage.getItem(STORAGE) ?? localStorage.getItem('kebiao-face-v1');
+    if (saved) ref = await Projects.restoreDraft(saved);
   } catch {
     blockedSave = true;
     warning('草稿无法读取，原数据未覆盖。请从「我的表盘」打开已保存的作品，或导入之前导出的工程。');
