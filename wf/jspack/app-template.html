@@ -18,7 +18,7 @@ button:hover{border-color:#b6c5ec;background:#f6f8ff}button:active{background:#e
 button.plain{background:none;border:0;padding:0 6px;color:var(--muted)}button.plain:hover{color:var(--blue)}button.danger{color:var(--red)}
 [hidden]{display:none!important}.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
 header{background:white;border-bottom:1px solid var(--line)}.shell{width:min(1160px,calc(100% - 80px));margin:auto}
-.head,.brand,.actions,.flex,.line,.status,.hint,.live{display:flex;align-items:center;gap:10px}.head,.line{justify-content:space-between}
+.head,.brand,.actions,.finish,.flex,.line,.status,.hint,.live{display:flex;align-items:center;gap:10px}.head,.line{justify-content:space-between}
 .head{min-height:76px}.brand{gap:11px}.logo{width:37px;height:37px;padding:6px;background:var(--blue);border-radius:11px;color:white;stroke-width:1.85}
 .model{margin-left:7px;padding-left:18px;border-left:1px solid var(--line);color:var(--muted);font-size:.88rem}.status{font-size:.8rem;color:var(--muted);gap:5px;margin-right:12px}.status svg{width:17px}
 main.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(428px,43%);gap:26px;align-items:start;margin-block:36px 30px}
@@ -42,7 +42,7 @@ main.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(428px,43%);ga
 #handles.snapX::before{top:0;bottom:0;left:50%;width:1px}#handles.snapY::after{left:0;right:0;top:50%;height:1px}
 .hint{justify-content:center;font-size:.85rem;color:var(--muted);margin-top:18px;gap:7px}.hint svg{width:16px}.res{position:absolute;bottom:19px;right:22px;color:#627087;font-size:.76rem}
 .panel{border:1px solid var(--line);border-radius:var(--radius);background:white;box-shadow:0 3px 8px #293b5905}
-nav,.pair,.trio,.grid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}.grid,.trio{grid-template-columns:repeat(3,minmax(0,1fr))}
+nav,.pair,.trio,.grid{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}nav,.grid,.trio{grid-template-columns:repeat(3,minmax(0,1fr))}
 nav{border-bottom:1px solid var(--line);padding-inline:16px;gap:4px}nav button{border:0;border-radius:0;position:relative;min-height:64px;font-size:.97rem;color:var(--muted)}nav button:hover{background:none;color:var(--blue)}
 nav [aria-pressed=true]{color:var(--blue);font-weight:650}nav [aria-pressed=true]:after{content:"";position:absolute;inset:auto 12% -1px;height:3px;background:var(--blue);border-radius:3px}
 .pane{padding:24px 26px 26px}.muted,small{color:var(--muted);font-size:.815rem;font-weight:400}.pane>.line{margin-bottom:16px}
@@ -75,34 +75,43 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #warning{color:var(--red);font-size:.85rem;padding:12px 20px 0}.foot{margin-top:16px;color:var(--muted);font-size:.84rem}.foot summary{padding:4px 0;font-weight:500}.foot p{margin-top:6px}
 @media(max-width:1020px){.shell{width:calc(100% - 40px)}main.shell{gap:18px;grid-template-columns:1fr 408px}.pane{padding:20px}.status{display:none}.watch{--fit:min(67%,292px)}.live,.reset{top:12px}.live{left:12px}.reset{right:12px}.res{bottom:12px;right:12px}}
 @media(max-width:800px){
- .shell{width:min(520px,calc(100% - 28px))}.head{min-height:62px}.brand{gap:7px}.logo{width:31px;height:31px;border-radius:9px;padding:4px}h1{font-size:1.07rem}.model{font-size:.76rem;margin:0;padding-left:9px}.actions{gap:4px}.actions button:not(.primary){font-size:0;gap:0;padding:0;min-width:40px;border:0}
- .actions .primary{position:fixed;inset:auto max(14px,calc((100% - 520px)/2)) calc(12px + env(safe-area-inset-bottom));width:min(520px,calc(100% - 28px));min-height:48px;z-index:4;box-shadow:0 8px 0 12px var(--bg),0 -5px 14px 9px #f5f7fad9;font-size:1rem}
+ .shell{width:min(520px,calc(100% - 28px))}.head{min-height:62px}.brand{gap:7px}.logo{width:31px;height:31px;border-radius:9px;padding:4px}h1{font-size:1.07rem}.model{font-size:.76rem;margin:0;padding-left:9px}
+ .finish{position:fixed;inset:auto 0 0;z-index:4;display:grid;grid-template-columns:1fr 1.35fr;gap:10px;background:var(--bg);padding:8px max(14px,calc((100% - 520px)/2)) calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 12px #1922370a}
+ .actions .finish button{min-height:48px;font-size:1rem;padding-inline:4px}
  main.shell{display:block;margin-block:14px calc(100px + env(safe-area-inset-bottom))}.viewer{position:relative;top:0;margin-bottom:16px}
- .stage{height:clamp(285px,41vh,410px);height:clamp(285px,41dvh,410px)}.watch{--fit:clamp(170px,24vh,243px)}
+ html{--stage-h:clamp(144px,35vh,240px)}.stage{height:var(--stage-h)}.watch{--fit:calc(var(--stage-h) * .65)}
  .reset,.live{padding:0 8px;min-height:30px;top:9px;font-size:.72rem;gap:5px}.reset{right:9px}.live{left:9px}.res{display:none}.hint{font-size:.76rem;margin-top:10px}
- .pane{padding:18px}nav button{min-height:52px;padding:0 8px;font-size:.92rem}.grid{gap:12px}.tile span{padding:20px 7px 7px;font-size:.76rem}.tile{aspect-ratio:.9;border-radius:9px}.tile[aria-pressed=true]:after{width:17px;height:17px;top:6px;right:6px}.pair{margin-top:16px;gap:8px}.pair button{padding:0 6px;font-size:.85rem}#msg{bottom:calc(74px + env(safe-area-inset-bottom))}.trio select{padding:5px}.period{grid-template-columns:20px 1fr 1fr 34px;gap:4px}.period input{padding:4px 1px}.range{grid-template-columns:5.4em 1fr 3.2em}html{scroll-padding-bottom:95px}
+ .pane{padding:18px}nav button{min-height:52px;padding:0 8px;font-size:.92rem}.grid{gap:12px}.tile span{padding:20px 7px 7px;font-size:.76rem}.tile{aspect-ratio:.9;border-radius:9px}.tile[aria-pressed=true]:after{width:17px;height:17px;top:6px;right:6px}.pair{margin-top:16px;gap:8px}.pair button{padding:0 6px;font-size:.85rem}#msg{bottom:calc(74px + env(safe-area-inset-bottom))}.trio select{padding:5px}.period{grid-template-columns:20px 1fr 1fr 34px;gap:4px}.period input{padding:4px 1px}.range{grid-template-columns:5.4em 1fr 3.2em}html{scroll-padding-bottom:calc(80px + env(safe-area-inset-bottom))}
 }
 @media(max-width:355px){.pane{padding:14px}.model{font-size:.7rem}.brand{gap:5px}.actions{gap:0}.grid{gap:9px}.tile span{font-size:.7rem}.pair button{font-size:.78rem}.reset{font-size:0;gap:0}.range{gap:3px}}
 #catalog>.line{margin-bottom:15px;flex-wrap:wrap;row-gap:3px}.tools{margin-top:10px}.tools #addBadge{background:var(--tint);color:var(--blue);border-color:#cbd8ff}
-#inspector>.line{margin-block:-6px}#inspector #properties{margin-top:14px}#back,#exportPart,#exportBg{color:var(--blue);padding-inline:0}#photoTools{margin:8px 0 0}#exportBg{margin-top:7px;min-height:34px;font-size:.85rem}
+#inspector>.line{margin-block:-6px}#inspector #properties{margin-top:14px}#back,#exportPart,#exportBg{color:var(--blue);padding-inline:0}
+#paint,#photoTools,#crop{margin:0 0 14px}#crop{padding-top:8px}#forgetPhoto{margin-left:auto}
 #properties .pair button{min-width:0}#properties h3{font-size:1.05rem}#properties .line{margin-bottom:8px}.field select{max-width:100%}
 /* 小屏也要能边看边调。视口被软键盘压得过矮时，仍允许预览滚出屏幕。 */
 @media(max-width:800px) and (min-height:560px){
- html{--stage-h:clamp(190px,35vh,240px);scroll-padding-top:calc(var(--stage-h) + 74px)}
+ html{scroll-padding-top:calc(var(--stage-h) + 74px)}
  .viewer{position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px;margin:-6px 0 8px}
- .stage{height:var(--stage-h)}.watch{--fit:calc(var(--stage-h) * .65)}.hint{margin-top:6px}
+ .hint{margin-top:6px}
 }
 @media(max-width:800px) and (min-height:680px){
  html{--stage-h:clamp(268px,37vh,380px)}.watch{--fit:clamp(156px,21vh,223px)}
 }
 @media(max-width:370px){.pair svg{width:15px}.tools{grid-template-columns:1.15fr 1fr}.tools button{gap:3px}}
 .hint button{padding:0;min-height:36px;width:40px;color:#364766}.hint svg{width:24px;height:24px}.hint span{margin-left:5px}.hint button:disabled{opacity:.5;cursor:default}
-#toggleTemplates{padding:0;margin-top:7px;color:var(--blue);min-height:34px;font-size:.85rem}#wallActions{margin:0}#templateList{margin-top:10px}#templateList .tile{aspect-ratio: .7}
-#templateList .tile span{padding:18px 6px 5px;text-align:center;font-size:.76rem}
-@media(max-width:540px){
- #templateList .tile{aspect-ratio:auto;background:var(--soft)}#templateList .tile canvas{height:auto}
- #templateList .tile span{display:block;position:static;background:none;color:var(--ink);padding:6px 2px}
+#templates .line{flex-wrap:wrap;row-gap:2px}#templates .muted{text-wrap:pretty}
+#templateList .tile{aspect-ratio:auto;background:var(--soft);padding-top:10%;white-space:normal}
+#templateList .tile canvas{width:80%;height:auto;margin:auto;border-radius:21.5% / 15.05%;box-shadow:0 3px 6px #19223720}
+#templateList .tile span{display:block;position:static;background:none;color:var(--ink);padding:9px 2px;text-align:center}
+#templateList .tile[aria-pressed=true]{background:var(--tint)}#templateList .tile[aria-pressed=true] span{color:var(--blue);font-weight:650}
+#templateList .tile:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+@media(max-width:800px) and (max-height:799px){
+ nav button{min-height:44px}.pane>.line{margin-bottom:10px}
+ #templates{padding-top:12px}#templates .line{display:none}
+ #templateList .tile{padding-top:6px}#templateList .tile span{padding:5px 2px}
+ #templateList .tile canvas{max-width:12vh}
 }
+@media(max-width:800px) and (max-height:619px){#templateList .tile canvas{max-width:max(44px,8vh)}}
 @media(max-width:800px){.hint button{min-height:32px;width:36px}.hint{font-size:.73rem}.hint span{margin-left:1px}.hint svg{width:22px;height:22px}#msg{font-size:.84rem;padding:10px 14px}}
 #addMotion{margin-top:10px;padding:9px 13px 9px 9px;width:100%;justify-content:start;gap:12px;text-align:left;white-space:normal}
 #addMotion canvas{width:56px;border-radius:7px;background:linear-gradient(140deg,#10193e,#42417a)}#addMotion small{display:block;margin-top:2px}#addMotion svg{margin-left:auto;color:var(--blue)}
@@ -129,8 +138,8 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 .shapePicker label:focus-within{outline:2px solid var(--blue);outline-offset:2px}.shapePicker input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
 .shapePicker .picked{background:var(--tint);color:var(--blue);border-color:var(--blue);font-weight:600}.shapePicker .picked:after{content:'✓';position:absolute;top:2px;right:5px;font-size:.76rem}
 .shapePicker i{width:25px;height:18px;background:currentColor}.shapePicker .round{border-radius:6px}.shapePicker .ellipse{border-radius:50%}.shapePicker .stroke{height:3px;margin-block:7.5px}
-.quickAdd{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.quickAdd button{padding:0 3px}.editHeader{gap:18px;flex-wrap:wrap}.editHeader button,#collectBg{min-height:44px;padding:0;color:var(--blue);font-size:.87rem}
-#collectPart{margin-left:auto}#collectBg{width:100%;margin-top:8px;background:var(--soft);border:0}
+.quickAdd{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 14px}.quickAdd button{padding:0 3px}.editHeader{gap:18px;flex-wrap:wrap}.editHeader button,#collectBg{min-height:44px;padding:0;color:var(--blue);font-size:.87rem}
+#collectPart{margin-left:auto}#wallActions{margin:12px 0 0}#wallActions button{margin:0;background:var(--soft);border:0;min-height:44px;font-size:.84rem}
 .cropTools{padding:8px 12px;background:var(--soft);border-radius:12px}#properties .cropTools .line{margin:0 0 3px}.cropTools button{padding:0;min-height:44px;min-width:44px;color:var(--blue);font-size:.83rem}
 #properties .colorChoice{margin:8px 0}.cropTools .range{font-size:.83rem}.cropTools select{width:auto;max-width:148px}
 #properties .groupSummary{margin:12px 0;overflow-wrap:anywhere}#ungroup,#makeGroup{width:100%;min-height:46px;color:var(--blue)}
@@ -147,8 +156,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 @media(max-width:500px){.quickAdd button,.editHeader button{font-size:.82rem;gap:4px}.shapePicker{gap:5px}.shapePicker label{font-size:.77rem}.editHeader{gap:10px}}
 @media(max-width:355px){.quickAdd button svg{display:none}.editHeader button{font-size:.77rem}.quickAdd{gap:5px}.cropTools{padding-inline:8px}}
 @supports(height:1dvh){
- @media(max-width:800px) and (max-height:559px){.watch{--fit:clamp(170px,24dvh,243px)}}
- @media(max-width:800px) and (min-height:560px){html{--stage-h:clamp(190px,35dvh,240px)}}
+ @media(max-width:800px){html{--stage-h:clamp(144px,35dvh,240px)}}
  @media(max-width:800px) and (min-height:680px){html{--stage-h:clamp(268px,37dvh,380px)}.watch{--fit:clamp(156px,21dvh,223px)}}
 }
 #stageView{display:flex;position:absolute;inset:0;overflow:hidden;overflow:clip}
@@ -160,7 +168,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #panMode[aria-pressed=true]{background:var(--tint);color:var(--blue);border-color:var(--blue)}
 @media(max-width:1100px){.hint span{display:none}}
 @media(max-width:800px),(any-pointer:coarse){.hint{gap:5px}.hint button,.hint select{min-width:44px;min-height:44px}.hint button{width:44px}}
-@media(max-width:420px){.hint #playMotion{width:44px;font-size:0;gap:0;padding:0}.hint #panMode{padding:0 5px}}
+@media(max-width:420px),(min-width:568px) and (max-width:800px) and (max-height:559px){.hint #playMotion{width:44px;font-size:0;gap:0;padding:0}.hint #panMode{padding:0 5px}}
 .angleTools{display:flex;gap:6px;margin-bottom:10px}.angleTools button,#replaceImage{min-height:44px;padding:0 7px;font-size:.84rem;flex:1;color:var(--blue)}
 #replaceImage{width:100%;margin:0 0 12px}.memberButtons{display:grid;gap:6px;margin:10px 0 14px}
 .memberButtons button{justify-content:space-between;font-size:.88rem;min-height:44px;background:var(--soft);border:0}
@@ -174,7 +182,7 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 .assetActions button{flex:1;background:white;color:var(--blue);border:1px solid var(--line)}.assetActions .assetSave{background:var(--blue);color:white}
 .assetEditor [aria-invalid=true]{border-color:var(--red)}.assetRow .assetEdit{color:var(--blue)}
 @media(max-width:360px){.assetRow{gap:1px;padding-inline:3px}.assetRow .assetUse{gap:5px}.assetThumb{width:32px;height:32px}}
-/* 顶栏的本机保存与 JSON 导出分开；窄屏也保留作品入口和保存文字。 */
+/* 文件与作品库入口在顶部；手机上保存和生成共用底部一行。 */
 .brand,.brandText{min-width:0}.brandText{display:flex;align-items:center;gap:11px}.brandText h1{white-space:nowrap}
 .model{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:12em}.actions{flex:none}
 #openProjects,#saveProject{color:var(--blue)}#saveProject{background:var(--tint);border-color:#d4dfff}
@@ -182,14 +190,39 @@ summary{font-weight:600;padding-block:12px}#semesterStart{margin:6px 0 2px}#addC
 #workState{display:none;min-width:5em;text-align:center;white-space:nowrap;color:#475573;font-size:.78rem}
 @media(max-width:1100px){#workState{display:block;margin-left:4px}}
 @media(max-width:380px),(min-width:801px) and (max-width:920px){#panMode:not([hidden])~#playMotion:not([hidden])~#workState{display:none}}
-@media(max-width:1100px){.actions{gap:6px}.actions button:not(.primary){padding-inline:10px}.status{display:none}}
-@media(max-width:920px){.actions .fileAction:not(.primary){font-size:0;gap:0;padding:0;min-width:44px}}
+@media(min-width:801px) and (min-height:360px){
+ html{--head-gap:93px;scroll-padding-top:var(--head-gap)}header{position:sticky;top:0;z-index:4}.viewer{top:var(--head-gap)}
+}
+@media(min-width:801px) and (max-width:1100px){.actions,.finish{gap:6px}.actions button{padding-inline:10px}.status{display:none}}
+@media(max-width:920px){.actions>button svg{display:none}}
 @media(max-width:800px){
  .brandText{display:block}.brandText .model{display:block;border:0;padding:0;font-size:.72rem;max-width:10em}
- .actions{gap:3px}.actions button:not(.primary){min-height:44px;min-width:44px}
- #openProjects,#saveProject{font-size:.86rem;padding:0 8px;gap:4px}#openProjects svg,#saveProject svg{display:none}
+ .head{flex-wrap:wrap;row-gap:0}.brand{flex:1 1 80px}.actions{gap:3px}.actions>button{min-height:44px;border:0;padding:0 8px;font-size:.84rem}
 }
-@media(max-width:365px){.brand .logo{display:none}.actions{gap:0}#openProjects,#saveProject{padding-inline:6px}}
+@media(max-width:365px){.brand .logo{display:none}.actions{gap:0}.actions>button{padding-inline:5px;font-size:.81rem}}
+/* 横屏用左右两栏，预览按顶栏、工具和手机底栏实际预留的高度缩小。 */
+@media(min-width:568px) and (max-width:800px) and (max-height:559px){
+ .shell{width:calc(100% - 28px)}main.shell{display:grid;grid-template-columns:minmax(0,1fr) 54%;gap:14px}
+ .viewer{position:sticky;top:8px;margin:0;--bottom:calc(68px + env(safe-area-inset-bottom))}
+ .quickAdd svg{display:none}.hint{flex-wrap:wrap;gap:3px}.hint #workState{margin:0}
+ #panMode:not([hidden])~#playMotion:not([hidden])~#workState{display:none}
+}
+@media(min-width:801px) and (max-height:719px),(min-width:568px) and (max-height:559px){
+ html{--head-gap:75px}.head{min-height:62px}main.shell{margin-top:12px}
+ .stage{--stage-h:max(128px,calc(100vh - 140px - var(--bottom,0px)));height:var(--stage-h)}
+ @supports(height:1dvh){.stage{--stage-h:max(128px,calc(100dvh - 140px - var(--bottom,0px)))}}
+ .watch{--fit:min(58%,calc(var(--stage-h) * .63))}
+ .hint{margin-top:6px}.res{display:none}.reset{min-width:44px;min-height:44px;font-size:0;gap:0}
+ .live{left:8px;top:8px;padding:0 7px;min-height:30px;font-size:.72rem}
+ nav button{min-height:44px}
+}
+@media(max-width:800px) and (max-height:559px){
+ .head{min-height:50px}main.shell{margin-top:6px}.viewer{margin-bottom:6px}.hint{margin-top:6px}
+}
+@media(max-width:567px) and (max-height:559px){
+ html{--stage-h:max(144px,30vh)}
+ @supports(height:1dvh){html{--stage-h:max(144px,30dvh)}}
+}
 dialog{color:var(--ink);background:white;width:min(414px,calc(100% - 28px));max-width:none;max-height:88vh;max-height:88dvh;
  border:0;border-radius:var(--radius);padding:24px;box-shadow:0 20px 72px #13203c40;overscroll-behavior:contain}
 dialog::backdrop{background:#12213b66;overflow:hidden;overscroll-behavior:contain}
@@ -310,10 +343,12 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
   <div class="actions">
     <span class="status"><svg aria-hidden="true" hidden><use href="#check"/></svg><span id="status">仅在本机处理</span></span>
     <button id="openProjects" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#galleryIcon"/></svg>我的表盘</button>
-    <button class="fileAction" id="importCfg" aria-label="导入工程" title="导入工程或旧课表"><svg aria-hidden="true"><use href="#open"/></svg>导入工程</button>
-    <button class="fileAction" id="exportCfg" aria-label="导出工程" title="导出工程到 JSON 文件"><svg aria-hidden="true"><use href="#download"/></svg>导出工程</button>
-    <button id="saveProject" aria-haspopup="dialog" title="保存到我的表盘"><svg aria-hidden="true"><use href="#save"/></svg>保存</button>
-    <button class="primary" id="gen"><svg aria-hidden="true"><use href="#download"/></svg><span id="genText">生成表盘</span></button>
+    <button id="importCfg" title="导入工程或旧课表"><svg aria-hidden="true"><use href="#open"/></svg>导入工程</button>
+    <button id="exportCfg" title="导出工程到 JSON 文件"><svg aria-hidden="true"><use href="#download"/></svg>导出工程</button>
+    <div class="finish">
+      <button id="saveProject" aria-haspopup="dialog" title="保存到我的表盘"><svg aria-hidden="true"><use href="#save"/></svg>保存作品</button>
+      <button class="primary" id="gen"><svg aria-hidden="true"><use href="#download"/></svg><span id="genText">生成表盘</span></button>
+    </div>
   </div>
 </div></header>
 <main class="shell">
@@ -342,27 +377,32 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
   <div>
     <div class="panel">
       <nav aria-label="编辑工具">
-        <button data-tab="wall" aria-pressed="true"><svg aria-hidden="true"><use href="#photo"/></svg>背景</button>
-        <button data-tab="widgets" aria-pressed="false"><svg aria-hidden="true"><use href="#layersIcon"/></svg>组件</button>
+        <button data-tab="templates" aria-controls="templates" aria-pressed="false"><svg aria-hidden="true"><use href="#galleryIcon"/></svg>模板</button>
+        <button data-tab="wall" aria-controls="wall" aria-pressed="true"><svg aria-hidden="true"><use href="#photo"/></svg>背景</button>
+        <button data-tab="widgets" aria-controls="widgets" aria-pressed="false"><svg aria-hidden="true"><use href="#layersIcon"/></svg>组件</button>
       </nav>
       <p id="warning" role="alert" hidden></p>
+      <section id="templates" aria-labelledby="templateTitle" class="pane" hidden>
+        <div class="line"><h2 id="templateTitle">选一款表盘</h2><small>点选套用，可撤销</small></div>
+        <div class="grid" id="templateList"></div>
+        <p class="muted">套用后可换背景、改组件。锁定项、自制组件和课程会保留。</p>
+      </section>
       <section id="wall" class="pane">
         <div class="line"><h2 class="sr">精选背景</h2><div class="wallTabs">
-          <button id="browseStill" aria-pressed="true" aria-controls="stillChoices">静态背景</button>
+          <button id="browseStill" aria-pressed="true" aria-controls="stillChoices presets">静态背景</button>
           <button id="browseMoving" aria-pressed="false" aria-controls="movingChoices">动态背景</button>
         </div><span class="muted" id="bgName"></span></div>
         <div id="stillChoices">
-        <div id="presets" class="grid"></div>
         <div class="pair quickAdd">
           <button id="uploadBg"><svg aria-hidden="true"><use href="#upload"/></svg>导入照片</button>
-          <button id="gradient"><svg aria-hidden="true"><use href="#palette"/></svg>自定义配色</button>
+          <button id="gradient" aria-controls="paint"><svg aria-hidden="true"><use href="#palette"/></svg>自定义配色</button>
           <button id="drawBg" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#penIcon"/></svg>手绘背景</button>
-        </div>
-        <div class="line" id="photoTools" hidden>
-          <button class="plain" id="reusePhoto">使用我的照片</button><button class="plain danger" id="forgetPhoto">移除照片</button>
         </div>
         <div id="paint" class="pair" hidden>
           <label class="choice"><input id="top" type="color">顶部颜色</label><label class="choice"><input id="bottom" type="color">底部颜色</label>
+        </div>
+        <div class="line" id="photoTools" hidden>
+          <button class="plain" id="reusePhoto">使用我的照片</button><button class="plain danger" id="forgetPhoto">移除照片</button>
         </div>
         </div>
         <div id="movingChoices" hidden>
@@ -384,15 +424,19 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
           <label class="range">左右取景<input id="panX" type="range"><output></output></label>
           <label class="range">上下取景<input id="panY" type="range"><output></output></label>
         </div>
+        <div id="presets" class="grid"></div>
         <div class="block"><label class="range">背景压暗<input id="dim" type="range" max="85"><output></output></label></div>
-        <div class="line" id="wallActions"><button class="plain" id="toggleTemplates" aria-expanded="false" aria-controls="templates">一键套用模板</button>
-        <button class="plain" id="exportBg"><svg aria-hidden="true"><use href="#download"/></svg>保存背景图</button></div>
-        <div id="templates" hidden><p class="muted">更换背景和内置组件布局，保留锁定的组件、自制组件和课表数据。</p><div class="grid" id="templateList"></div></div>
-        <button id="collectBg">收藏当前背景</button>
+        <div class="pair" id="wallActions"><button id="collectBg">收藏当前背景</button>
+        <button id="exportBg"><svg aria-hidden="true"><use href="#download"/></svg>保存背景图</button></div>
       </section>
       <section id="widgets" class="pane" hidden>
         <div id="catalog">
         <div class="line"><h2>表盘组件</h2><span class="muted">点名称编辑，点锁固定位置</span></div>
+        <div class="pair quickAdd">
+          <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
+          <button id="addImage"><svg aria-hidden="true"><use href="#photo"/></svg>添加图片</button>
+          <button id="addShape"><svg aria-hidden="true"><use href="#shapeIcon"/></svg>添加图形</button>
+        </div>
         <details id="partTemplates"><summary>组件模板库<small>点选添加，再改样式</small></summary>
           <div id="partChoices"></div><p id="partNote" role="status"></p>
         </details>
@@ -405,11 +449,6 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
           <button id="makeGroup" disabled>组合所选</button>
           <p id="groupHelp" role="status">文字、图片、图形和自制数据组件可以组合。</p>
         </details>
-        <div class="pair quickAdd">
-          <button id="addText"><svg aria-hidden="true"><use href="#type"/></svg>添加文字</button>
-          <button id="addImage"><svg aria-hidden="true"><use href="#photo"/></svg>添加图片</button>
-          <button id="addShape"><svg aria-hidden="true"><use href="#shapeIcon"/></svg>添加图形</button>
-        </div>
         <button id="addMotion"><span><strong>添加动图</strong><small>人物动作、GIF 或多图</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
         <div class="pair tools">
           <button id="addBadge"><svg aria-hidden="true"><use href="#layersIcon"/></svg>自制数据组件</button>
@@ -443,7 +482,7 @@ dialog .danger{width:100%;margin-top:16px;border:0}#confirmDelete{background:var
         <p id="assetStatus" role="status"></p><div id="assetList"></div>
       </details>
     </div>
-    <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图贴纸为 167200917，动态背景为 167200918，相同 ID 会替换旧表盘。点「保存」可在「我的表盘」继续编辑；换设备请用「导出工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
+    <details class="foot"><summary>如何安装到手环？</summary><p>点「生成表盘」，用手机上的 Gadgetbridge 打开下载的 kebiao.face 并选择 Install。普通表盘 ID 为 167200916，动图贴纸为 167200917，动态背景为 167200918，相同 ID 会替换旧表盘。点「保存作品」可在「我的表盘」继续编辑；换设备请用「导出工程」备份到 JSON，里面包含照片和课表，请妥善保管。</p></details>
   </div>
 </main>
 <dialog id="paintDialog" aria-labelledby="paintTitle">

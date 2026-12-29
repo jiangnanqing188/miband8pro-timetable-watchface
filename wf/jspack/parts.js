@@ -40,14 +40,6 @@
     ];
   }
 
-  // 优先放在当前画面的空行。空间不足时错开一点，仍可拖动或叠放。
-  function insertY(box) {
-    const taken = Object.values(boxes).filter(b => b.x < box.x+box.width && box.x < b.x+b.width);
-    const rows = [box.y, ...taken.map(b => b.y+b.height+8), box.minY, ...taken.map(b => b.y+b.height)];
-    return rows.find(y => y <= box.maxY && taken.every(b => y >= b.y+b.height || y+box.height <= b.y))
-      ?? clamp(box.y + 24 * state.design.decor.length, box.minY, box.maxY);
-  }
-
   async function add(item, box) {
     const free = MAX_DECOR - decorCount(state.design.decor), count = members(item).length;
     try {

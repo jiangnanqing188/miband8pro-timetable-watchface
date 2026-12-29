@@ -36,12 +36,13 @@ async function test(width) {
   const {p,el,click,close,download,pick,count}=await editor(width);
   await click('#openProjects'); await click('#backupProjects'); await p.waitForSelector('#batchError');
   assert(await el('#batchConfirm').isDisabled()); await click('#batchCancel'); await click('#galleryClose');
-  await click('#toggleTemplates'); await click('[data-template=peach]');
+  await click('[data-template=peach]');
   assert.equal(await el('#top').inputValue(),'#ffdeaf');
   await click('#saveProject'); await p.fill('#faceName','晨光'); await click('#confirmSave'); await close('#projectSave');
   const first=await download('#gen');
   await p.clock.setFixedTime(new Date('2026-12-25T20:08:01+08:00'));
-  await click('[data-template=lagoon]'); await click('[data-palette=peach]'); await click('[data-palette=lagoon]');
+  await click('[data-template=lagoon]'); await click('[data-tab=wall]');
+  await click('[data-palette=peach]'); await click('[data-palette=lagoon]');
   await click('#drawBg'); await click('#paintCanvas'); await click('#paintApply'); await close('#paintDialog');
   await click('[data-tab=widgets]'); await click('#partTemplates summary'); await click('[data-part-template=calendar]');
   await p.fill('#edit-groupScale','110'); await click('#saveProject'); await click('#saveAsCopy');

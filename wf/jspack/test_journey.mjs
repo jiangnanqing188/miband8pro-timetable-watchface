@@ -7,7 +7,7 @@ const browser = await chromium.launch(process.env.CHROME_BIN ? {executablePath:p
 const url = new URL('../../out/kebiao-app.html',import.meta.url).href;
 const failures = [];
 async function editor(width,height) {
-  const mobile = width <= 800;
+  const mobile = width <= 800 || height < 500;
   const p = await browser.newPage({viewport:{width,height},isMobile:mobile,hasTouch:mobile,reducedMotion:'reduce'});
   p.setDefaultTimeout(6500);
   p.on('pageerror',e=>failures.push(e.message));
@@ -26,6 +26,62 @@ async function editor(width,height) {
   };
   const status=async text=>el(width<=1100?'#workState':'#status').filter({hasText:text}).waitFor();
   return {p,el,tap,closed,download,pick,status};
+}
+// Playwright 的 click/tap 会自动滚动，先检查用户当前看到的区域确实可以点。
+async function reachable(el,...selectors) {
+  for (const selector of selectors) {
+    const visible = await el(selector).evaluate(n=>{
+      const r=n.getBoundingClientRect();
+      return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight &&
+        [0.1,0.5,0.9].every(t=>n.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height*t)));
+    });
+    assert(visible,`${selector} 在屏外或被遮挡`);
+  }
+}
+async function firstDesign(width,height) {
+  const {p,tap,el,closed,download,status}=await editor(width,height);
+  await reachable(el,'[data-tab=templates]','[data-tab=wall]','[data-tab=widgets]','[data-template=peach]','#saveProject','#gen');
+  const preview=await el('#pv').boundingBox();
+  assert(preview.y>=0 && preview.y+preview.height<=height);
+  assert.equal(await el('#templateList canvas').count(),6);
+  assert(await el('#undo').isDisabled() && await el('dialog[open]').count()===0);
+  const image=q=>el(q).evaluate(c=>c.toDataURL());
+  for (const id of ['minimal','peach']) {
+    await tap(`[data-template=${id}]`);
+    assert.equal(await el('[data-template][aria-pressed=true]').getAttribute('data-template'),id);
+    assert(await image('#pv')===await image(`[data-template=${id}] canvas`));
+    await tap('[data-tab=widgets]'); await tap('#addText');
+    await reachable(el,'#caption');
+    const text=await el('[data-key=custom0]').boundingBox();
+    for(const key of ['clock','date']) {
+      const b=await el(`[data-key=${key}]`).boundingBox();
+      assert(text.y>=b.y+b.height || text.y+text.height<=b.y,`${id} 新文字挡住了${key}`);
+    }
+    if (id==='minimal') {
+      await tap('#undo'); await closed('[data-key=custom0]'); await tap('[data-tab=templates]');
+    }
+  }
+  await el('#caption').fill('晴天');
+  await p.evaluate(()=>scrollTo(0,document.body.scrollHeight));
+  await reachable(el,'#saveProject','#gen');
+  await tap('[data-key=clock]');
+  await reachable(el,'#back','#properties h3');
+  assert.equal(await el('#properties h3').textContent(),'时间');
+  await tap('#saveProject'); assert.equal(await el('#faceName').inputValue(),'杏桃晨光');
+  await tap('#cancelSave'); await closed('#projectSave');
+  await tap('[data-tab=wall]'); await tap('#gradient'); await reachable(el,'#top','#bottom');
+  await el('#bottom').fill('#fab490'); await tap('[data-tab=templates]');
+  assert.equal(await el('[data-template][aria-pressed=true]').count(),0);
+  assert.equal(await el('[data-key=cards]').count(),0);
+  const name='第一次做的表盘，留着继续改';
+  await tap('#saveProject'); await el('#faceName').fill(name); await tap('#confirmSave'); await closed('#projectSave');
+  await status('作品已保存'); const file=await download('#gen');
+  await p.reload(); await status('作品已保存');
+  assert(await el('#wall').isVisible() && await el('#templates').isHidden());
+  assert.equal(await el('.model').textContent(),name);
+  assert(await el('header').evaluate(n=>n.clientHeight<=76 && document.documentElement.scrollWidth<=innerWidth));
+  assert(file.equals(await download('#gen')),'恢复已有作品不能套用首屏模板');
+  await p.close(); console.log(`✓ ${width}×${height}：首屏模板、文字避让、深滚点选、配色、保存与重开`);
 }
 async function touchCheck(p,selector,delta,cancel) {
   const box=await p.locator(selector).boundingBox();
@@ -129,6 +185,7 @@ async function exportLimits() {
   await p.close(); console.log('✓ 超限文件提示、撤销后导出、大作品保存重启与更新、删除不遗留失效引用');
 }
 try {
+  for (const [w,h] of [[1366,900],[320,568],[390,844],[667,375],[844,390]]) await firstDesign(w,h);
   for (const [w,h] of [[1366,900],[320,568],[360,640],[375,667],[390,844]]) await journey(w,h);
   await cancelMember(); await exportLimits();
   assert.deepEqual(failures,[]);

@@ -95,7 +95,7 @@ function persist() {
   checkpoint(raw); historyButtons();
   if (!blockedSave) {
     try { Projects.writeDraft(raw); warning(''); }
-    catch { warning('草稿未能暂存。已保存的作品可从「我的表盘」打开；新修改请点「保存」或「导出工程」。'); }
+    catch { warning('草稿未能暂存。已保存的作品可从「我的表盘」打开；新修改请点「保存作品」或「导出工程」。'); }
   }
   Projects.mark();
 }
@@ -122,6 +122,7 @@ function switchTab(id) {
     btn.setAttribute('aria-pressed', show);
     $('#' + btn.dataset.tab).hidden = !show;
   }
+  if (id === 'templates') syncTemplates();
   for (const h of $('#handles').children) {
     h.classList.toggle('selected', id === 'widgets' && h.dataset.key === selected);
     if (id !== 'widgets') h.classList.remove('groupMember');
@@ -129,7 +130,7 @@ function switchTab(id) {
   syncResize();
 }
 for (const btn of document.querySelectorAll('[data-tab]')) btn.onclick = () => {
-  if (btn.dataset.tab === 'widgets') selectLayer(''); else switchTab('wall');
+  if (btn.dataset.tab === 'widgets') selectLayer(''); else switchTab(btn.dataset.tab);
 };
 
 // 导入先在候选副本中校验所有坐标、图片和课表，再整体替换；不把外部字段拼进 Lua。
@@ -361,6 +362,7 @@ function draw() {
       height: `${100*b.height/H}%`, zIndex: child ? 17 : layer(key).kind === 'motion' ? 8 : key.startsWith('custom') ? Number(key.slice(6)) + 1 : 10 + Object.keys(builtins).indexOf(key) });
   }
   syncResize();
+  if (!$('#templates').hidden) syncTemplates(now);
   if ($('#groupTools').open && !selected) showGroupSelection();
 }
 function changed(continuous = false) {
@@ -382,6 +384,7 @@ const palettes = {
   peach: {name:'杏桃晨光',top:'#ffdeaf',bottom:'#ff9280'},
   lagoon: {name:'深海蓝调',top:'#116c7a',bottom:'#07182e'},
 };
+const templateNames = {dusk:PRESETS.dusk, peach:palettes.peach.name, evening:'晚风', minimal:'薄荷数字', lagoon:palettes.lagoon.name, study:'上课日'};
 for (const [key,{name,top,bottom}] of Object.entries(palettes)) {
   const button = document.createElement('button'); button.className = 'paletteChoice'; button.dataset.palette = key;
   button.innerHTML = `<i aria-hidden="true" style="background:linear-gradient(${top},${bottom})"></i>${name}`;
@@ -410,27 +413,46 @@ function template(id) {
   }
   return d;
 }
-$('#toggleTemplates').onclick = () => {
-  const panel = $('#templates'); panel.hidden = !panel.hidden;
-  $('#toggleTemplates').setAttribute('aria-expanded', !panel.hidden);
-  if (panel.hidden) return;
-  const list = $('#templateList'); list.replaceChildren();
-  const labels = {minimal:'薄荷数字', evening:'晚风', study:'上课日'};
-  for (const [id,palette] of Object.entries(palettes)) labels[id] = palette.name;
-  for (const [id, label] of Object.entries(labels)) {
-    const btn = document.createElement('button'); btn.className = 'tile'; btn.dataset.template = id;
-    btn.innerHTML = `<span>${label}</span>`;
-    btn.prepend(compose({...initial(), design:template(id)}).preview);
-    btn.onclick = () => {
-      const d = template(id); d.decor = state.design.decor;
-      d.bg = { ...state.design.bg, id:d.bg.id, dim:0, ...(palettes[id] ? {top:d.bg.top,bottom:d.bg.bottom} : {}) };
-      for (const key of Object.keys(builtins)) if (state.design[key].locked) d[key] = state.design[key];
-      state.design = d; selected = ''; memberIndex = -1; refresh(); persist();
-      if (id === 'study') selectLayer('cards');
-    };
-    list.appendChild(btn);
+// 只比较模板控制的可见样式。切换作品、撤销或自行改动后不沿用上次点击的标记。
+function currentTemplate() {
+  const {bg} = state.design;
+  if (bg.dim) return;
+  return Object.keys(templateNames).find(id => {
+    const d = template(id);
+    if (bg.id !== d.bg.id || (bg.id === 'gradient' && (bg.top !== d.bg.top || bg.bottom !== d.bg.bottom))) return false;
+    return Object.keys(builtins).every(key => {
+      const item = state.design[key], base = d[key];
+      if (!item.on) return !base.on;
+      return !item.fontId && alpha(item) === 1 && item.face === base.face &&
+        Object.entries(base).every(([prop,value]) => item[prop] === value);
+    });
+  });
+}
+let templateMinute;
+function syncTemplates(now = beijingNow()) {
+  const current = currentTemplate(), minute = `${now.date.getTime()}:${now.hour}:${now.minute}`;
+  for (const btn of $('#templateList').children) {
+    const id = btn.dataset.template;
+    btn.setAttribute('aria-pressed', id === current);
+    // 与大预览一起换分钟，只更换图像，不打断键盘焦点，也不把个人课程绘入缩略图。
+    if (templateMinute === minute) continue;
+    const {preview} = compose({...initial(), design:template(id)}, now);
+    preview.setAttribute('aria-hidden','true'); btn.replaceChildren(preview, btn.lastElementChild);
   }
-};
+  templateMinute = minute;
+}
+for (const [id, label] of Object.entries(templateNames)) {
+  const btn = document.createElement('button'); btn.className = 'tile'; btn.dataset.template = id;
+  btn.innerHTML = `<span>${label}${id === 'study' ? ' · 课表' : ''}</span>`;
+  btn.onclick = () => {
+    const d = template(id); d.decor = state.design.decor;
+    d.bg = { ...state.design.bg, id:d.bg.id, dim:0, ...(palettes[id] ? {top:d.bg.top,bottom:d.bg.bottom} : {}) };
+    for (const key of Object.keys(builtins)) if (state.design[key].locked) d[key] = state.design[key];
+    state.design = d; selected = ''; memberIndex = -1; refresh(); persist();
+    if (id === 'study') { selectLayer('cards'); $('#back').focus({preventScroll:true}); }
+  };
+  $('#templateList').appendChild(btn);
+}
 
 // 背景
 for (const [id, label] of Object.entries(PRESETS)) {
@@ -441,7 +463,9 @@ for (const [id, label] of Object.entries(PRESETS)) {
   $('#presets').appendChild(btn);
 }
 function browseWall(moving) {
-  $('#stillChoices').hidden = moving; $('#movingChoices').hidden = !moving;
+  $('#stillChoices').hidden = $('#presets').hidden = moving; $('#movingChoices').hidden = !moving;
+  const bg = state.design.bg;
+  $('#crop').hidden = moving ? bg.id !== 'motion' || !!bg.wall.preset : bg.id !== 'photo';
   $('#browseStill').setAttribute('aria-pressed', !moving);
   $('#browseMoving').setAttribute('aria-pressed', moving);
 }
@@ -543,7 +567,7 @@ function showBackground() {
   $('#forgetPhoto').textContent = bg.drawing ? '移除手绘' : '移除照片';
   $('#exportBg').lastChild.textContent = moving ? '保存背景首帧' : '保存背景图';
   $('#photoTools').hidden = !bg.photo; $('#reusePhoto').hidden = bg.id === 'photo';
-  $('#paint').hidden = bg.id !== 'gradient'; $('#crop').hidden = bg.id !== 'photo' && !custom;
+  $('#paint').hidden = bg.id !== 'gradient';
   for (const input of document.querySelectorAll('#wall input')) {
     input.value = (custom && input.closest('#crop') ? bg.wall : bg)[input.id];
     if (input.type === 'range') input.nextElementSibling.textContent = input.value + '%';
@@ -559,8 +583,12 @@ $('#wall').oninput = e => {
   if (input.type === 'range') input.nextElementSibling.textContent = input.value + '%';
   changed(true);
 };
-$('#gradient').onclick = () => { state.design.bg.id = 'gradient'; showBackground(); changed(); };
-$('#reusePhoto').onclick = () => { state.design.bg.id = 'photo'; showBackground(); changed(); };
+function editBackground(id) {
+  state.design.bg.id = id; showBackground(); changed();
+  $(id === 'gradient' ? '#paint' : '#crop').scrollIntoView({block:'nearest'});
+}
+$('#gradient').onclick = () => editBackground('gradient');
+$('#reusePhoto').onclick = () => editBackground('photo');
 $('#forgetPhoto').onclick = () => {
   const bg = state.design.bg;
   if (bg.id === 'photo') bg.id = 'dusk';
@@ -603,8 +631,8 @@ $('#picture').onchange = async e => {
     if (state !== owner || (['icon','replace'].includes(target) && editItem() !== item)) return;
     if (photo) {
       delete state.design.bg.drawing;
-      Object.assign(state.design.bg, { id: 'photo', photo: data, zoom: 100, panX: 50, panY: 50 });
-      images.set(data, reduced); showBackground(); changed();
+      Object.assign(state.design.bg, { photo: data, zoom: 100, panX: 50, panY: 50 });
+      images.set(data, reduced); editBackground('photo');
     } else if (target === 'icon' || target === 'replace') {
       images.set(data, reduced); prepareEdit().data = data; editChanged(); showProperties();
     } else {
@@ -766,15 +794,18 @@ function shiftLayer(btn) {
   changed(); btn.focus({preventScroll:true}); row.scrollIntoView({block:'nearest'});
   $('#moved').textContent = `${layerName(target)}已${up ? '上移' : '下移'}，从前往后第 ${[...list.children].indexOf(row)+1} 层`;
 }
+// 长面板切到另一个组件时，属性标题可能藏在吸顶预览或顶栏后面。
+function revealPanel() {
+  const panel = $('.panel'), top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  if (panel.getBoundingClientRect().top < top) panel.scrollIntoView({block:'start'});
+}
 function selectLayer(key, index = -1) {
   const wasChild = memberIndex >= 0;
   selected = key; memberIndex = index;
   if (wasChild || index >= 0) draw();
   switchTab('widgets'); renderLayers(); showProperties();
   if (!drag && key && $('#viewZoom').value !== '1') centerView();
-  if (!drag && matchMedia('(max-width:800px)').matches && $('.panel').getBoundingClientRect().top < 50) {
-    $('.panel').scrollIntoView({block:'start'});
-  }
+  if (!drag) revealPanel();
 }
 $('#layers').onclick = e => {
   const btn = e.target.closest('button');
@@ -792,17 +823,33 @@ $('#layers').onchange = e => {
   syncRow(e.target.closest('.layer'), key); renderGroupChoices(); changed();
   if (key === 'cards' && e.target.checked) selectLayer(key);
 };
+// 与组件模板共用空行查找。放不下时仍允许叠放，不改变已有组件。
+function insertY({x, y, width, height}) {
+  const taken = Object.values(boxes).filter(b => b.x < x+width && x < b.x+b.width);
+  const rows = [y, ...taken.map(b => b.y+b.height+8), 12, ...taken.map(b => b.y+b.height)];
+  return rows.find(top => top <= H-12-height && taken.every(b => top >= b.y+b.height || top+height <= b.y))
+    ?? clamp(y + 24 * state.design.decor.length, 12, H-12-height);
+}
 function addDecor(item) {
   const decor = state.design.decor;
   if (decorCount(decor) + members(item).length > MAX_DECOR) return tell('最多添加 6 个自制组件，组合按成员数计算', true);
-  decor.push({ x: 168, y: 194 + 32 * decor.length, ...item });
+  const next = { x: W/2, y: 194 + 32 * decor.length, ...item };
+  // 只有新建的静态组件和读数卡片需要找位置，导入、收藏、复制都有指定坐标。
+  if (item.x === undefined && combinable.includes(item.kind)) {
+    const {left,top,width,height} = measureArt(next);
+    next.y = insertY({x:left,y:top,width,height});
+  }
+  decor.push(next);
   changed(); selectLayer('custom' + (decor.length - 1));
-  if (item.kind === 'text') $('#caption').select();
+  if (item.kind === 'text') {
+    $('#caption').select();
+    $('#caption').scrollIntoView({block:'nearest'});
+  }
 }
 $('#addBadge').onclick = () => addDecor(Badge.create());
 $('#addShape').onclick = () => addDecor({kind:'shape',shape:'round',size:210,height:74,color:'#142445',opacity:75,y:190});
 $('#back').onclick = () => selectLayer(memberIndex >= 0 ? selected : '');
-$('#addText').onclick = () => addDecor({ kind: 'text', text: '我的文字', color: '#ffffff', size: 28 });
+$('#addText').onclick = () => addDecor({ kind: 'text', text: '我的文字', color: state.design.clock.color, size: 28 });
 function effectThumb(preset) {
   const c = Motion.effect(preset, preset === 'meteor' ? 1 : 6);
   c.setAttribute('aria-hidden', 'true');
@@ -1253,6 +1300,7 @@ function setPan(on) {
   stageView.classList.toggle('panning',on); handles.inert = on;
   panMode.setAttribute('aria-pressed',on);
   $('#viewHint').textContent = on ? '拖动画布，再点平移恢复编辑' : '点按编辑，拖动或用方向键移动';
+  if (latest) Projects.mark();
   syncResize();
 }
 panMode.onclick = () => setPan(!stageView.classList.contains('panning'));
@@ -1308,6 +1356,7 @@ function endMove(e) {
   if (!drag || e.pointerId !== drag.id) return;
   handles.classList.remove('snapX', 'snapY');
   const { key, x, y, moved, before } = drag; drag = null;
+  if (!moved && e.type === 'pointerup') revealPanel();
   if (!moved || selected !== key || !editItem()) return;
   if (e.type !== 'pointerup' || (fieldValue('x') === x && fieldValue('y') === y)) {
     for (const [item,left,top] of before) { item.x = left; item.y = top; }
@@ -1636,16 +1685,18 @@ $('#gen').onclick = async () => {
 };
 async function start() {
   document.body.inert = true;
-  let ref;
+  let ref, fresh = false;
   try {
     await FontBank.init();
     const saved = localStorage.getItem(STORAGE) ?? localStorage.getItem('kebiao-face-v1');
     if (saved) ref = await Projects.restoreDraft(saved);
+    else fresh = true;
   } catch {
     blockedSave = true;
     warning('草稿无法读取，原数据未覆盖。请从「我的表盘」打开已保存的作品，或导入之前导出的工程。');
   } finally { document.body.inert = false; }
   refresh(); checkpoint(JSON.stringify(state));
+  if (fresh) switchTab('templates');
   Projects.resume(ref);
   window.addEventListener('pagehide', () => { if (saveTimer) persist(); });
   document.addEventListener('visibilitychange', () => {

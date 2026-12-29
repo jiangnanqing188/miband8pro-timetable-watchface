@@ -32,12 +32,14 @@ try {
     await page.waitForSelector('[data-key=clock]');
     assert.equal((await download('#gen')).readUInt32LE(0x10), 0x800);
     assert.equal(await page.locator('[data-key=cards]').count(), 0);
-    await click('#toggleTemplates');
+    await page.waitForSelector('[data-template=dusk][aria-pressed=true]');
     await click('[data-template=minimal]');
     await click('#undo');
-    await page.waitForSelector('[data-bg=dusk][aria-pressed=true]');
+    await page.waitForSelector('[data-template=dusk][aria-pressed=true]');
+    assert.equal(await page.getAttribute('[data-bg=dusk]','aria-pressed'),'true');
     await click('#redo');
-    await page.waitForSelector('[data-bg=black][aria-pressed=true]');
+    await page.waitForSelector('[data-template=minimal][aria-pressed=true]');
+    assert.equal(await page.getAttribute('[data-bg=black]','aria-pressed'),'true');
 
     await click('[data-tab=widgets]');
     await click('#addText');
@@ -46,7 +48,7 @@ try {
     await click('#undo');
     await click('[data-layer=custom0]');
     assert.equal(await page.locator('#caption').inputValue(), '刚刚输入');
-    await click('[data-tab=wall]');
+    await click('[data-tab=templates]');
     await click('[data-template=study]');
     await click('#addCourse');
     await page.locator('[data-field=name]').fill('示例课');
@@ -353,8 +355,7 @@ try {
     assert.deepEqual(await pos('custom2'),fixed);
     await click('#back'); await click('[data-layer=clock]'); await click('[data-align=minY]');
     await click('#back'); await click('[data-lock=clock]');
-    await click('#resetLayout'); await click('[data-tab=wall]');
-    if (await page.locator('#templates').isHidden()) await click('#toggleTemplates');
+    await click('#resetLayout'); await click('[data-tab=templates]');
     await click('[data-template=minimal]');
     assert.deepEqual(await pos('clock'),[168,12]); assert.deepEqual(await pos('custom2'),fixed);
     assert.deepEqual(await pos('custom0'),original);

@@ -112,7 +112,7 @@ const Projects = (() => {
     $('.model').textContent = current?.name || '小米手环 8 Pro';
     $('.model').title = current ? `小米手环 8 Pro · ${current.name}` : '';
     $('#saveProject').classList.toggle('modified', dirty);
-    $('#saveProject').setAttribute('aria-label', dirty ? '保存，有修改尚未保存' : '保存');
+    $('#saveProject').setAttribute('aria-label', dirty ? '保存作品，有修改尚未保存' : '保存作品');
     $('#saveProject').title = dirty ? '有修改尚未存入我的表盘' : '保存到我的表盘';
     // 手动保存与草稿分开：草稿空间不足并不意味着已写入的命名作品丢失。
     const saved = current && !dirty;
@@ -120,7 +120,7 @@ const Projects = (() => {
       saveTimer ? '修改未保存' : dirty ? '仅存草稿' : '';
     $('#status').textContent = label || '仅在本机处理';
     $('.status svg').toggleAttribute('hidden', !saved);
-    $('#workState').textContent = label || '本机编辑';
+    $('#workState').textContent = label || (handles.inert ? '拖动平移' : '点表盘编辑');
   }
   // 大工程有时能存进作品库，却装不进自动草稿。仅当整张已保存时，才可用同一键原子换成精确版本的引用。
   const savedPrefix = 'kebiao-saved-v1:';
@@ -216,7 +216,8 @@ const Projects = (() => {
     $('#confirmSave').textContent = update ? '更新' : '保存';
     $('#saveAsCopy').hidden = !update;
     $('#saveError').textContent = '';
-    $('#faceName').value = copy ? current.name.slice(0,27).replace(/[\uD800-\uDBFF]$/,'') + ' · 副本' : current?.name || $('#bgName').textContent;
+    $('#faceName').value = copy ? current.name.slice(0,27).replace(/[\uD800-\uDBFF]$/,'') + ' · 副本' :
+      current?.name || templateNames[currentTemplate()] || $('#bgName').textContent;
   }
   async function saveCurrent() {
     if (saveTimer) persist();
@@ -260,7 +261,7 @@ const Projects = (() => {
     current = item && reference(item);
     latest = null; past.length = future.length = 0;
     drag = null; viewZoom.value = '1'; viewZoom.onchange();
-    refresh(); switchTab(imported ? 'widgets' : 'wall');
+    refresh(); switchTab(imported ? 'widgets' : item ? 'wall' : 'templates');
     savedRaw = imported ? null : JSON.stringify(state);
     persist();
     if (gallery.open) gallery.close();

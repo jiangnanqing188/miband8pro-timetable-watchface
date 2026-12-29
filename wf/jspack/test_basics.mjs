@@ -39,7 +39,7 @@ try {
       const [picker] = await Promise.all([page.waitForEvent('filechooser'),click(btn)]);
       await picker.setFiles({name:'stamp.png',mimeType:'image/png',buffer:Buffer.from(photo.split(',')[1],'base64')});
     };
-    await addImage('#uploadBg'); await wait(() => state.design.bg.id === 'photo');
+    await click('[data-tab=wall]'); await addImage('#uploadBg'); await wait(() => state.design.bg.id === 'photo');
     await click('[data-bg=moon]'); await click('#collectBg');
     await wait(() => $('#assetCount').textContent === '1');
     await click('[data-tab=widgets]'); await click('[data-layer=clock]');

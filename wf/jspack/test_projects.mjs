@@ -258,7 +258,7 @@ async function testConflict() {
   await a.click('#saveProject'); await a.fill('#faceName','首版'); await a.click('#confirmSave');
   await a.locator('#projectSave').waitFor({state:'hidden'});
   const b = await edit();
-  await a.click('[data-bg=mist]'); await a.click('#saveProject');
+  await a.click('[data-tab=wall]'); await a.click('[data-bg=mist]'); await a.click('#saveProject');
   await a.fill('#faceName','青山'); await a.click('#confirmSave');
   await a.locator('#projectSave').waitFor({state:'hidden'});
   await b.click('[data-bg=flame]'); await b.click('#saveProject'); await b.click('#confirmSave');
@@ -312,7 +312,7 @@ async function testBridge() {
       },
     };
   });
-  await p.goto(url); await p.tap('[data-bg=moon]'); await p.waitForSelector('#warning');
+  await p.goto(url); await p.tap('[data-tab=wall]'); await p.tap('[data-bg=moon]'); await p.waitForSelector('#warning');
   assert.equal(await p.textContent('#workState'),'草稿未暂存');
   await p.tap('#drawBg'); await p.waitForFunction(() => window.KebiaoApp.open);
   await p.tap('#paintCanvas'); await p.evaluate(() => Projects.back());
@@ -380,7 +380,7 @@ async function testResumeLink() {
     assert.equal(await p.evaluate(()=>KebiaoApp.reads),0); await allow(); await p.waitForSelector('[data-key=clock]');
     assert.equal(await p.evaluate(()=>KebiaoApp.reads),1);
   };
-  await p.goto(url); await allow(); await p.tap('[data-bg=moon]');
+  await p.goto(url); await allow(); await p.tap('[data-tab=wall]'); await p.tap('[data-bg=moon]');
   await p.tap('#saveProject'); await p.fill('#faceName','月下'); await p.tap('#confirmSave');
   await p.waitForSelector('#projectSave',{state:'hidden'}); await restart();
   assert.equal(await p.textContent('#workState'),'作品已保存');

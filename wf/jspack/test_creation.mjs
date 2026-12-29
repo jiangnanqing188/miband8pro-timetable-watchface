@@ -70,12 +70,14 @@ async function run(width) {
     await tap('#openProjects'); await tap('#newProject');
     if (await el('#projectGuard').isVisible()) await tap('#discardDraft');
     await el('#projectGallery').waitFor({state:'hidden'});
+    await p.waitForSelector('[data-template=dusk][aria-pressed=true]');
+    await tap('[data-tab=wall]');
     await p.waitForSelector('[data-bg=dusk][aria-pressed=true]');
     assert(await el('#undo').isDisabled());
   };
 
   // 在已有底图上涂画，不能烘焙上层时间文字；取消、橡皮、清空和两级撤销各自独立。
-  await tap('[data-bg=moon]'); await el('#dim').fill('34');
+  await tap('[data-tab=wall]'); await tap('[data-bg=moon]'); await el('#dim').fill('34');
   const original = await download('#exportBg');
   await tap('#drawBg'); await tap('#paintCanvas');
   const mark = await screen('#paintCanvas');

@@ -79,7 +79,12 @@ async function run(width) {
   await p.goto(url); await el('[data-key=clock]').waitFor();
 
   // 旧照片仅截取当前背景，不能把源图、时钟或编辑历史留在新图层里。
-  await pick('#uploadBg',photoFile()); await el('#uploadBg[aria-pressed=true]').waitFor();
+  await tap('[data-tab=wall]'); await pick('#uploadBg',photoFile()); await el('#uploadBg[aria-pressed=true]').waitFor();
+  assert(await el('#crop input').evaluateAll(inputs=>inputs.every(n=>{
+    const r=n.getBoundingClientRect(); return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n;
+  })),'导入照片后应能直接调整缩放和取景');
+  await tap('#browseMoving'); assert(await el('#crop').isHidden() && await el('#presets').isHidden());
+  await tap('#browseStill'); assert(await el('#crop').isVisible());
   await el('#zoom').fill('150'); await el('#panX').fill('100'); await el('#panY').fill('75'); await el('#dim').fill('22');
   const source = (await project()).design.bg.photo, cropped = await pixels(await download('#exportBg'));
   await tap('#drawBg'); assert((await pixels(await board())).equals(cropped));
